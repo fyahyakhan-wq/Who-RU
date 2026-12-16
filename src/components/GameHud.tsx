@@ -1,0 +1,586 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Compass,
+  Crosshair,
+  Eye,
+  Flame,
+  Mic,
+  MicOff,
+  Shield,
+  Skull,
+  Sparkles,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import type {
+  GameOverSummary,
+  Language,
+  PlayerState,
+  SabotageState,
+  SabotageType,
+  ScreenPhase,
+  ShipTask,
+} from '../types/game';
+import { ROLES } from '../types/game';
+import { useT } from '../i18n/translations';
+import type { NearbyPrompt } from './ShipViewport';
+
+interface GameHudProps {
+  phase: ScreenPhase;
+  language: Language;
+  players: PlayerState[];
+  localPlayer: PlayerState | undefined;
+  tasks: ShipTask[];
+  sabotage: SabotageState;
+  roomNameEn: string;
+  roomNameUr: string;
+  nearPrompt: NearbyPrompt | null;
+  pointerLocked: boolean;
+  introPhase: 1 | 2;
+  onSkipIntro: () => void;
+  forensicToast: string | null;
+  sabotageMenuOpen: boolean;
+  disguiseMenuOpen: boolean;
+  shieldMenuOpen: boolean;
+  onClosePickers: () => void;
+  onTriggerSabotage: (type: SabotageType) => void;
+  onSelectDisguise: (targetId: string) => void;
+  onSelectShield: (targetId: string) => void;
+  onActionKey: (key: 'E' | 'F' | 'R' | 'Q' | 'V' | 'Tab') => void;
+  gameOver: GameOverSummary | null;
+  onReturnToMenu: () => void;
+  isMultiplayer: boolean;
+  micEnabled: boolean;
+  speakingIds: string[];
+  onToggleMic: () => void;
+  touchControls: boolean;
+  mobileMoveRef: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  phase,
+  language,
+  players,
+  localPlayer,
+  tasks,
+  sabotage,
+  roomNameEn,
+  roomNameUr,
+  nearPrompt,
+  pointerLocked,
+  introPhase,
+  onSkipIntro,
+  forensicToast,
+  sabotageMenuOpen,
+  disguiseMenuOpen,
+  shieldMenuOpen,
+  onClosePickers,
+  onTriggerSabotage,
+  onSelectDisguise,
+  onSelectShield,
+  onActionKey,
+  gameOver,
+  onReturnToMenu,
+  isMultiplayer,
+  micEnabled,
+  speakingIds,
+  onToggleMic,
+  touchControls,
+  mobileMoveRef,
+}) => {
+  const t = useT(language);
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const [knobPos, setKnobPos] = useState({ x: 0, y: 0 });
+  const [touchSprint, setTouchSprint] = useState(false);
+
+  const handleJoystickPointer = (clientX: number, clientY: number) => {
+    const el = joyBaseRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.38;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 0) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    setKnobPos({ x: dx, y: dy });
+    mobileMoveRef.current.x = dx / maxR;
+    mobileMoveRef.current.y = -dy / maxR;
+  };
+
+  const resetJoystick = () => {
+    setKnobPos({ x: 0, y: 0 });
+    mobileMoveRef.current.x = 0;
+    mobileMoveRef.current.y = 0;
+  };
+
+  if (phase === 'intro_cinematic') {
+    return (
+      <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-8">
+        <div className="flex justify-between items-start">
+          <div className="px-4 py-2 bg-[#070b12]/85 border border-[#d4a353]/40 rounded-lg">
+            <span className="font-display text-sm tracking-widest text-[#d4a353]">
+              S.S. SOVEREIGN · 10 PASSENGERS ABOARD
+            </span>
+          </div>
+          <button
+            onClick={onSkipIntro}
+            className="pointer-events-auto px-4 py-2 bg-[#0e1626]/90 border border-white/20 text-xs font-semibold text-white rounded-lg hover:border-[#d4a353]"
+          >
+            {t.skipCinematic}
+          </button>
+        </div>
+
+        <div className="max-w-2xl mx-auto text-center bg-[#060911]/88 border border-white/10 rounded-xl px-6 py-4">
+          <p className="font-display text-lg md:text-xl text-[#f4efe6] leading-relaxed">
+            {introPhase === 1 ? t.cinematicSubtitle1 : t.cinematicSubtitle2}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'role_reveal' && localPlayer) {
+    const roleDef = ROLES[localPlayer.role];
+    const isImp = localPlayer.team === 'imposter';
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#05080f]/92 px-6">
+        <div className="max-w-lg w-full text-center space-y-5 p-8 rounded-2xl bg-[#0b111e] border border-white/12">
+          <p className="text-xs font-semibold tracking-[0.25em] text-slate-400">{t.youAre}</p>
+          <h2
+            className="font-display text-4xl md:text-5xl font-extrabold tracking-tight"
+            style={{ color: roleDef.color }}
+          >
+            {language === 'ur' ? roleDef.nameUr : roleDef.nameEn}
+          </h2>
+          <p className="text-sm font-semibold text-white">
+            {isImp ? 'IMPOSTER FACTION' : 'CREWMATE FACTION'} ·{' '}
+            {language === 'ur' ? roleDef.titleUr : roleDef.titleEn}
+          </p>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            {language === 'ur' ? roleDef.descUr : roleDef.descEn}
+          </p>
+          <div className="pt-3 border-t border-white/10 text-xs text-slate-400">
+            {isImp ? t.imposterGoal : t.crewGoal}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'gameover' && gameOver) {
+    const crewWon = gameOver.winner === 'crewmate';
+    return (
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#05080f]/92 px-6">
+        <div className="max-w-2xl w-full bg-[#0c1320] border border-[#d4a353]/40 rounded-xl p-8 space-y-6 text-center">
+          <h2
+            className={`font-display text-3xl md:text-4xl font-extrabold ${
+              crewWon ? 'text-emerald-400' : 'text-rose-500'
+            }`}
+          >
+            {crewWon ? t.victoryCrew : t.victoryImposter}
+          </h2>
+          <p className="text-sm text-slate-300">
+            {language === 'ur' ? gameOver.reasonUr : gameOver.reasonEn}
+          </p>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2">
+            {gameOver.players.map((p) => (
+              <div
+                key={p.id}
+                className="p-2.5 bg-[#070b12] border border-white/10 rounded-lg text-xs text-center space-y-1"
+              >
+                <span
+                  className="inline-block w-4 h-4 rounded-sm"
+                  style={{ backgroundColor: p.color }}
+                />
+                <p className="font-semibold text-white truncate">{p.name}</p>
+                <p
+                  className="text-[11px] font-medium truncate"
+                  style={{ color: ROLES[p.role].color }}
+                >
+                  {language === 'ur' ? ROLES[p.role].nameUr : ROLES[p.role].nameEn}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <button
+            onClick={onReturnToMenu}
+            className="px-8 py-3 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] text-sm"
+          >
+            {t.playAgain}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase !== 'playing' || !localPlayer) return null;
+
+  const roleDef = ROLES[localPlayer.role];
+  const completedCount = tasks.filter((tk) => tk.completed).length;
+  const taskPct = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0;
+  const commsJammed = sabotage.active === 'comms' && localPlayer.team === 'crewmate';
+
+  return (
+    <div className="fixed inset-0 z-20 pointer-events-none select-none">
+      {/* Top-Left: Room Location & Player Role */}
+      <div className="absolute top-4 left-4 flex flex-col gap-2">
+        <div className="px-4 py-2 bg-[#070b12]/88 border border-white/12 rounded-lg flex items-center gap-3">
+          <Compass className="w-4 h-4 text-[#d4a353]" />
+          <div className="text-xs">
+            <p className="font-semibold text-white">
+              {language === 'ur' ? roomNameUr : roomNameEn}
+            </p>
+            <p className="text-slate-400">
+              <span style={{ color: roleDef.color }} className="font-semibold">
+                {language === 'ur' ? roleDef.nameUr : roleDef.nameEn}
+              </span>
+              {!localPlayer.alive && ' · Ghost'}
+              {localPlayer.disguisedAsId && ' · Disguised'}
+            </p>
+          </div>
+        </div>
+
+        {/* Task Progress Bar */}
+        <div className="px-4 py-2.5 bg-[#070b12]/88 border border-white/12 rounded-lg w-60 space-y-1.5">
+          <div className="flex justify-between text-xs">
+            <span className="font-semibold text-slate-200">{t.tasksHeader}</span>
+            <span className="font-mono-tabular text-[#d4a353]">
+              {commsJammed ? 'JAMMED' : `${completedCount}/${tasks.length}`}
+            </span>
+          </div>
+          <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300"
+              style={{ width: commsJammed ? '0%' : `${taskPct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Top-Right: Compact Ship Schematic Minimap */}
+      <div className="absolute top-4 right-4 bg-[#070b12]/88 border border-white/12 rounded-lg p-2.5">
+        <svg width="118" height="156" viewBox="-28 -44 56 82" className="block">
+          {/* Ship Deck Silhouette */}
+          <path
+            d="M -25 -36 L 0 -44 L 25 -36 L 25 34 L -25 34 Z"
+            fill="#0d1626"
+            stroke="#334155"
+            strokeWidth="1.2"
+          />
+          {/* Rooms */}
+          <rect x="-10" y="-12" width="20" height="24" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="-8.5" y="-35" width="17" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="-20" y="-23" width="9" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="11" y="-23" width="9" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="-20" y="-9.5" width="9" height="19.5" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="11" y="-9.5" width="9" height="19.5" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          <rect x="-13" y="22" width="26" height="13" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+
+          {/* Pending Tasks */}
+          {!commsJammed &&
+            tasks
+              .filter((tk) => !tk.completed)
+              .map((tk) => (
+                <circle key={tk.id} cx={tk.x} cy={tk.z} r="2.0" fill="#38bdf8" />
+              ))}
+
+          {/* Sabotage Fix Pins */}
+          {sabotage.active !== 'none' &&
+            sabotage.fixPoints
+              .filter((fp) => !fp.fixed)
+              .map((fp) => (
+                <circle key={fp.id} cx={fp.x} cy={fp.z} r="2.6" fill="#ef4444" />
+              ))}
+
+          {/* Local Player Marker */}
+          <circle cx={localPlayer.x} cy={localPlayer.z} r="2.6" fill="#d4a353" stroke="#ffffff" strokeWidth="0.8" />
+        </svg>
+      </div>
+
+      {/* Sabotage Crisis Banner */}
+      {sabotage.active !== 'none' && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 px-5 py-2 bg-rose-950/95 border border-rose-500 rounded-lg flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 text-rose-400" />
+          <span className="text-xs font-bold text-rose-100 uppercase tracking-wider">
+            SABOTAGE: {sabotage.active.toUpperCase()}
+            {(sabotage.active === 'engine' || sabotage.active === 'hull') &&
+              ` · ${Math.ceil(sabotage.timer)}s`}
+          </span>
+        </div>
+      )}
+
+      {/* Medic Forensic Toast */}
+      {forensicToast && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 px-5 py-2.5 bg-emerald-950/95 border border-emerald-400/60 rounded-lg text-xs font-semibold text-emerald-100">
+          {forensicToast}
+        </div>
+      )}
+
+      {/* Center Reticle & Context Prompt */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <Crosshair className="w-5 h-5 text-white/60" />
+        {nearPrompt && (
+          <div className="mt-6 px-4 py-2 bg-[#070b12]/90 border border-[#d4a353]/60 rounded-lg text-xs font-semibold text-[#f4efe6]">
+            {language === 'ur' ? nearPrompt.labelUr : nearPrompt.labelEn}
+          </div>
+        )}
+        {!pointerLocked && (
+          <div className="mt-3 px-3.5 py-1.5 bg-[#070b12]/80 border border-white/10 rounded text-[11px] text-slate-300">
+            {t.clickToLock}
+          </div>
+        )}
+      </div>
+
+      {/* Active Voice Speakers Indicator (Multiplayer) */}
+      {isMultiplayer && speakingIds.length > 0 && (
+        <div className="absolute top-36 left-4 flex flex-col gap-1">
+          {players
+            .filter((p) => speakingIds.includes(p.id))
+            .map((p) => (
+              <div
+                key={p.id}
+                className="px-3 py-1 bg-[#070b12]/90 border border-emerald-400/60 rounded-md flex items-center gap-2 text-xs text-emerald-200"
+              >
+                <Mic className="w-3 h-3 text-emerald-400" />
+                <span className="font-semibold">{p.name}</span>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* Mobile Virtual Thumbstick (Left) + Sprint Button (Right) */}
+      {touchControls && (
+        <>
+          <div
+            ref={joyBaseRef}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              handleJoystickPointer(e.clientX, e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons === 0 && e.pointerType === 'mouse') return;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                handleJoystickPointer(e.clientX, e.clientY);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              resetJoystick();
+            }}
+            onPointerCancel={resetJoystick}
+            className="absolute bottom-24 left-6 pointer-events-auto touch-none w-28 h-28 rounded-full bg-[#070b12]/70 border-2 border-[#d4a353]/45 flex items-center justify-center"
+          >
+            <div
+              className="w-11 h-11 rounded-full bg-[#d4a353]/85 border border-white/40 pointer-events-none"
+              style={{
+                transform: `translate(${knobPos.x}px, ${knobPos.y}px)`,
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !touchSprint;
+              setTouchSprint(next);
+              mobileMoveRef.current.sprint = next;
+            }}
+            className={`absolute bottom-28 right-6 pointer-events-auto px-4 py-3 rounded-xl border text-xs font-bold uppercase tracking-wider ${
+              touchSprint
+                ? 'bg-[#d4a353] border-white/40 text-[#070b12]'
+                : 'bg-[#070b12]/80 border-white/20 text-slate-200'
+            }`}
+          >
+            {t.sprintBtn}
+          </button>
+        </>
+      )}
+
+      {/* Bottom-Center Action Dock */}
+      <div className="absolute bottom-5 left-1/2 -translate-x-1/2 pointer-events-auto flex flex-wrap justify-center items-center gap-2 px-3 py-2 bg-[#070b12]/92 border border-white/15 rounded-xl max-w-[95vw]">
+        <button
+          onClick={() => onActionKey('E')}
+          disabled={!nearPrompt || (nearPrompt.kind !== 'task' && nearPrompt.kind !== 'bell' && nearPrompt.kind !== 'fix')}
+          className="px-3.5 py-2 rounded-lg bg-[#141e30] border border-white/15 text-xs font-semibold text-white hover:border-[#d4a353] disabled:opacity-35 flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <Wrench className="w-3.5 h-3.5 text-sky-400" />
+          Use [E]
+        </button>
+
+        <button
+          onClick={() => onActionKey('R')}
+          disabled={!nearPrompt || nearPrompt.kind !== 'body'}
+          className="px-3.5 py-2 rounded-lg bg-[#141e30] border border-white/15 text-xs font-semibold text-white hover:border-rose-400 disabled:opacity-35 flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <Bell className="w-3.5 h-3.5 text-rose-400" />
+          Report [R]
+        </button>
+
+        <button
+          onClick={() => onActionKey('Q')}
+          disabled={!localPlayer.alive || localPlayer.abilityCooldown > 0}
+          className="px-3.5 py-2 rounded-lg bg-[#141e30] border border-[#d4a353]/40 text-xs font-semibold text-[#f4efe6] hover:bg-[#d4a353]/20 disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap"
+        >
+          {localPlayer.role === 'medic' ? (
+            <Shield className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-[#d4a353]" />
+          )}
+          {language === 'ur' ? roleDef.abilityNameUr : roleDef.abilityNameEn}
+          {localPlayer.abilityCooldown > 0 && ` (${Math.ceil(localPlayer.abilityCooldown)}s)`}
+        </button>
+
+        {localPlayer.team === 'imposter' && localPlayer.alive && (
+          <>
+            <button
+              onClick={() => onActionKey('F')}
+              disabled={localPlayer.killCooldown > 0}
+              className="px-3.5 py-2 rounded-lg bg-rose-950/80 border border-rose-500/50 text-xs font-bold text-rose-100 hover:bg-rose-900 disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Skull className="w-3.5 h-3.5 text-rose-400" />
+              Strike [F]
+              {localPlayer.killCooldown > 0 && ` (${Math.ceil(localPlayer.killCooldown)}s)`}
+            </button>
+
+            <button
+              onClick={() => onActionKey('V')}
+              className="px-3.5 py-2 rounded-lg bg-[#141e30] border border-white/15 text-xs font-semibold text-slate-200 hover:border-amber-400 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-400" />
+              Vent [V]
+            </button>
+
+            <button
+              onClick={() => onActionKey('Tab')}
+              disabled={sabotage.cooldown > 0 || sabotage.active !== 'none'}
+              className="px-3.5 py-2 rounded-lg bg-[#141e30] border border-orange-500/40 text-xs font-semibold text-orange-200 hover:bg-orange-950/60 disabled:opacity-40 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Flame className="w-3.5 h-3.5 text-orange-400" />
+              {t.sabotageBtn}
+              {sabotage.cooldown > 0 && ` (${Math.ceil(sabotage.cooldown)}s)`}
+            </button>
+          </>
+        )}
+
+        {isMultiplayer && (
+          <button
+            type="button"
+            onClick={onToggleMic}
+            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+              micEnabled
+                ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                : 'bg-[#141e30] border-white/15 text-slate-300 hover:border-[#d4a353]'
+            }`}
+          >
+            {micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+            {micEnabled ? t.micOn : t.micOff}
+          </button>
+        )}
+      </div>
+
+      {/* Imposter Sabotage Picker Modal */}
+      {sabotageMenuOpen && (
+        <div className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-black/70 px-4">
+          <div className="w-full max-w-sm bg-[#0c1320] border border-orange-500/40 rounded-xl p-5 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-display text-lg font-bold text-white">Ship Sabotage Systems</h3>
+              <button onClick={onClosePickers} className="text-xs text-slate-400 hover:text-white">
+                Close
+              </button>
+            </div>
+            {(
+              [
+                { id: 'lights', label: 'Cut Ship Lights (Blackout)' },
+                { id: 'engine', label: 'Overload Stern Engine (45s Crisis)' },
+                { id: 'comms', label: 'Jam Radio & Task Map' },
+                { id: 'hull', label: 'Trigger Hull Breach Alarm (45s Crisis)' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                onClick={() => onTriggerSabotage(item.id)}
+                className="w-full py-2.5 px-4 bg-[#070b12] border border-white/10 rounded-lg text-left text-xs font-semibold text-orange-200 hover:border-orange-400"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Deceiver Disguise Picker Modal */}
+      {disguiseMenuOpen && (
+        <div className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-black/70 px-4">
+          <div className="w-full max-w-sm bg-[#0c1320] border border-pink-500/40 rounded-xl p-5 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Eye className="w-4 h-4 text-pink-400" />
+                Mimic Crewmate Appearance
+              </h3>
+              <button onClick={onClosePickers} className="text-xs text-slate-400 hover:text-white">
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {players
+                .filter((p) => p.alive && p.id !== localPlayer.id)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => onSelectDisguise(p.id)}
+                    className="flex items-center gap-2 p-2.5 bg-[#070b12] border border-white/10 rounded-lg text-xs text-white hover:border-pink-400"
+                  >
+                    <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: p.color }} />
+                    <span className="truncate">{p.name}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Medic Shield Picker Modal */}
+      {shieldMenuOpen && (
+        <div className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-black/70 px-4">
+          <div className="w-full max-w-sm bg-[#0c1320] border border-emerald-500/40 rounded-xl p-5 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Shield className="w-4 h-4 text-emerald-400" />
+                Grant Aegis Shield (20s)
+              </h3>
+              <button onClick={onClosePickers} className="text-xs text-slate-400 hover:text-white">
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {players
+                .filter((p) => p.alive && p.id !== localPlayer.id)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => onSelectShield(p.id)}
+                    className="flex items-center gap-2 p-2.5 bg-[#070b12] border border-white/10 rounded-lg text-xs text-white hover:border-emerald-400"
+                  >
+                    <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: p.color }} />
+                    <span className="truncate">{p.name}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

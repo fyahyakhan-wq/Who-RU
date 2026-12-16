@@ -1,0 +1,434 @@
+import express from 'express';
+import http from 'http';
+import os from 'os';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+
+interface ConnectedPlayer {
+  id: string;
+  name: string;
+  color: string;
+  isHost: boolean;
+  ready: boolean;
+  micEnabled: boolean;
+  ws: WebSocket;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  alive: boolean;
+  role: string;
+  team: string;
+  disguisedAsId: string | null;
+}
+
+interface GameRoom {
+  code: string;
+  hostId: string;
+  status: 'lobby' | 'playing';
+  mode: 'lan' | 'online';
+  imposterCount: number;
+  players: Map<string, ConnectedPlayer>;
+  createdAt: number;
+}
+
+const PALETTE = [
+  '#e11d48',
+  '#2563eb',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ec4899',
+  '#84cc16',
+  '#f97316',
+  '#e2e8f0',
+];
+
+const rooms = new Map<string, GameRoom>();
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return rooms.has(code) ? generateRoomCode() : code;
+}
+
+function getLanAddresses(): string[] {
+  const nets = os.networkInterfaces();
+  const addresses: string[] = [];
+  for (const name of Object.keys(nets)) {
+    const netList = nets[name];
+    if (!netList) continue;
+    for (const net of netList) {
+      if (net.family === 'IPv4' && !net.internal) {
+        addresses.push(net.address);
+      }
+    }
+  }
+  return addresses;
+}
+
+function safeSend(ws: WebSocket, payload: unknown): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastRoom(room: GameRoom, payload: unknown, excludeId?: string): void {
+  for (const [pid, p] of room.players.entries()) {
+    if (excludeId && pid === excludeId) continue;
+    safeSend(p.ws, payload);
+  }
+}
+
+function serializeLobbyPlayers(room: GameRoom) {
+  return Array.from(room.players.values()).map((p) => ({
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    isHost: p.isHost,
+    ready: p.ready,
+    micEnabled: p.micEnabled,
+  }));
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json());
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, rooms: rooms.size });
+  });
+
+  app.get('/api/network-info', (_req, res) => {
+    res.json({
+      lanIps: getLanAddresses(),
+      port: PORT,
+    });
+  });
+
+  app.get('/api/rooms', (_req, res) => {
+    const list = Array.from(rooms.values()).map((r) => {
+      const host = r.players.get(r.hostId);
+      return {
+        code: r.code,
+        hostName: host?.name ?? 'Captain',
+        playerCount: r.players.size,
+        maxPlayers: 10,
+        status: r.status,
+        mode: r.mode,
+      };
+    });
+    res.json({ rooms: list });
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = request.url ? request.url.split('?')[0] : '';
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
+
+  wss.on('connection', (ws) => {
+    let clientId = `p_${Math.random().toString(36).slice(2, 10)}`;
+    let activeRoomCode: string | null = null;
+
+    safeSend(ws, { type: 'welcome', clientId });
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+
+      const type = String(msg.type || '');
+
+      if (type === 'room:create') {
+        const name = String(msg.name || 'Sailor').slice(0, 18);
+        const mode = msg.mode === 'lan' ? 'lan' : 'online';
+        const code = generateRoomCode();
+        const player: ConnectedPlayer = {
+          id: clientId,
+          name,
+          color: PALETTE[0],
+          isHost: true,
+          ready: true,
+          micEnabled: false,
+          ws,
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          alive: true,
+          role: 'navigator',
+          team: 'crewmate',
+          disguisedAsId: null,
+        };
+        const room: GameRoom = {
+          code,
+          hostId: clientId,
+          status: 'lobby',
+          mode,
+          imposterCount: 2,
+          players: new Map([[clientId, player]]),
+          createdAt: Date.now(),
+        };
+        rooms.set(code, room);
+        activeRoomCode = code;
+        safeSend(ws, {
+          type: 'room:joined',
+          code,
+          clientId,
+          hostId: room.hostId,
+          players: serializeLobbyPlayers(room),
+        });
+        return;
+      }
+
+      if (type === 'room:join') {
+        const code = String(msg.code || '').trim().toUpperCase();
+        const name = String(msg.name || 'Sailor').slice(0, 18);
+        const room = rooms.get(code);
+        if (!room) {
+          safeSend(ws, { type: 'room:error', message: 'Room not found. Check the 4-letter code.' });
+          return;
+        }
+        if (room.players.size >= 10) {
+          safeSend(ws, { type: 'room:error', message: 'Ship is full (10/10 passengers).' });
+          return;
+        }
+        if (room.status === 'playing') {
+          safeSend(ws, { type: 'room:error', message: 'This voyage has already departed.' });
+          return;
+        }
+        const usedColors = new Set(Array.from(room.players.values()).map((p) => p.color));
+        const color = PALETTE.find((c) => !usedColors.has(c)) || PALETTE[room.players.size % PALETTE.length];
+        const player: ConnectedPlayer = {
+          id: clientId,
+          name,
+          color,
+          isHost: false,
+          ready: true,
+          micEnabled: false,
+          ws,
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          alive: true,
+          role: 'navigator',
+          team: 'crewmate',
+          disguisedAsId: null,
+        };
+        room.players.set(clientId, player);
+        activeRoomCode = code;
+
+        const players = serializeLobbyPlayers(room);
+        safeSend(ws, {
+          type: 'room:joined',
+          code,
+          clientId,
+          hostId: room.hostId,
+          players,
+        });
+        broadcastRoom(room, { type: 'room:players', hostId: room.hostId, players }, clientId);
+        return;
+      }
+
+      if (!activeRoomCode) return;
+      const room = rooms.get(activeRoomCode);
+      if (!room) return;
+
+      if (type === 'room:chat') {
+        const sender = room.players.get(clientId);
+        if (!sender) return;
+        const text = String(msg.text || '').trim().slice(0, 200);
+        if (!text) return;
+        broadcastRoom(room, {
+          type: 'room:chat',
+          message: {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            senderId: sender.id,
+            senderName: sender.name,
+            senderColor: sender.color,
+            text,
+            timestamp: Date.now(),
+          },
+        });
+        return;
+      }
+
+      if (type === 'match:start' && room.hostId === clientId) {
+        room.status = 'playing';
+        const assignments = msg.assignments;
+        const seed = Number(msg.seed || Date.now());
+        broadcastRoom(room, {
+          type: 'match:started',
+          assignments,
+          seed,
+        });
+        return;
+      }
+
+      if (type === 'player:move') {
+        const p = room.players.get(clientId);
+        if (!p) return;
+        p.x = Number(msg.x || 0);
+        p.y = Number(msg.y || 0);
+        p.z = Number(msg.z || 0);
+        p.yaw = Number(msg.yaw || 0);
+        p.disguisedAsId = typeof msg.disguisedAsId === 'string' ? msg.disguisedAsId : null;
+        broadcastRoom(
+          room,
+          {
+            type: 'player:moved',
+            id: clientId,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            speed: Number(msg.speed || 0),
+            disguisedAsId: p.disguisedAsId,
+          },
+          clientId,
+        );
+        return;
+      }
+
+      if (
+        type === 'game:kill' ||
+        type === 'game:report' ||
+        type === 'game:emergency' ||
+        type === 'game:vote' ||
+        type === 'game:task' ||
+        type === 'game:sabotage' ||
+        type === 'game:shield' ||
+        type === 'game:meeting_end'
+      ) {
+        broadcastRoom(room, { ...msg, senderId: clientId });
+        return;
+      }
+
+      if (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') {
+        const targetId = String(msg.targetId || '');
+        const target = room.players.get(targetId);
+        if (target) {
+          safeSend(target.ws, { ...msg, fromId: clientId });
+        }
+        return;
+      }
+
+      if (type === 'rtc:mic_state') {
+        const sender = room.players.get(clientId);
+        if (sender) {
+          sender.micEnabled = Boolean(msg.micEnabled);
+          broadcastRoom(room, {
+            type: 'rtc:mic_state',
+            id: clientId,
+            micEnabled: sender.micEnabled,
+          });
+        }
+        return;
+      }
+
+      if (type === 'rtc:speaking') {
+        broadcastRoom(
+          room,
+          {
+            type: 'rtc:speaking',
+            id: clientId,
+            speaking: Boolean(msg.speaking),
+          },
+          clientId,
+        );
+        return;
+      }
+
+      if (type === 'room:leave') {
+        leaveRoom(room, clientId);
+        activeRoomCode = null;
+      }
+    });
+
+    ws.on('close', () => {
+      if (activeRoomCode) {
+        const room = rooms.get(activeRoomCode);
+        if (room) leaveRoom(room, clientId);
+      }
+    });
+  });
+
+  function leaveRoom(room: GameRoom, playerId: string) {
+    room.players.delete(playerId);
+    if (room.players.size === 0) {
+      rooms.delete(room.code);
+      return;
+    }
+    if (room.hostId === playerId) {
+      const nextHost = room.players.values().next().value;
+      if (nextHost) {
+        nextHost.isHost = true;
+        room.hostId = nextHost.id;
+      }
+    }
+    broadcastRoom(room, {
+      type: 'room:players',
+      hostId: room.hostId,
+      players: serializeLobbyPlayers(room),
+    });
+  }
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const distPath = path.resolve(__dirname, 'dist');
+
+  if (!isProd || !fs.existsSync(distPath)) {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server },
+        ...(hmrDisabled ? { ws: false as const } : {}),
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Who RU server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Who RU server:', err);
+  process.exit(1);
+});

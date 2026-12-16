@@ -1,0 +1,1238 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  ChatMessage,
+  DeadBody,
+  GameOverSummary,
+  GameSettings,
+  LobbyPlayer,
+  MatchConfig,
+  MeetingState,
+  PlayerState,
+  PublicRoomSummary,
+  RoleId,
+  SabotageState,
+  SabotageType,
+  ScreenPhase,
+  ShipTask,
+} from './types/game';
+import { PLAYER_PALETTE, ROLES } from './types/game';
+import { DEFAULT_TASKS, SALOON_SPAWNS, SHIP_VENTS, getRoomAt } from './engine/shipLayout';
+import { assignRoles, createInitialBotBrains, generateBotMeetingChat, stepBots, type BotBrainState } from './engine/botLogic';
+import { soundEngine } from './engine/audio';
+import { ShipViewport, type NearbyPrompt, type ViewportMode } from './components/ShipViewport';
+import { SplashAndMenu } from './components/SplashAndMenu';
+import { TaskMiniGameModal } from './components/TaskMiniGameModal';
+import { MeetingModal } from './components/MeetingModal';
+import { GameHud } from './components/GameHud';
+import { voiceChat } from './engine/voiceChat';
+
+const SETTINGS_KEY = 'whoru_farfx_settings_v1';
+
+const isTouchDevice =
+  typeof window !== 'undefined' &&
+  ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+
+const DEFAULT_SETTINGS: GameSettings = {
+  language: 'en',
+  graphicsQuality: 'high',
+  fov: 75,
+  shadows: true,
+  headBob: true,
+  mouseSensitivity: 1.0,
+  masterVolume: 0.75,
+  sfxVolume: 0.85,
+  musicVolume: 0.55,
+  muted: false,
+  playerName: 'Captain Azaan',
+  touchControls: isTouchDevice,
+};
+
+const BOT_NAMES = [
+  'Zoya',
+  'Hamza',
+  'Elena',
+  'Tariq',
+  'Maya',
+  'Vikram',
+  'Sana',
+  'Bilal',
+  'Nadia',
+  'Omar',
+];
+
+function loadSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export default function App() {
+  const [phase, setPhase] = useState<ScreenPhase>('splash');
+  const [settings, setSettings] = useState<GameSettings>(loadSettings);
+
+  // Sync audio engine & localStorage whenever settings update
+  useEffect(() => {
+    soundEngine.updateSettings(settings);
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settings]);
+
+  const updateSettings = useCallback((patch: Partial<GameSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  // Live Match Mutable Refs (prevent tearing down WebGL on 60fps updates)
+  const playersRef = useRef<PlayerState[]>([]);
+  const bodiesRef = useRef<DeadBody[]>([]);
+  const tasksRef = useRef<ShipTask[]>([]);
+  const sabotageRef = useRef<SabotageState>({ active: 'none', timer: 0, cooldown: 0, fixPoints: [] });
+  const botBrainsRef = useRef<Map<string, BotBrainState>>(new Map());
+  const matchElapsedRef = useRef(0);
+  const botDifficultyRef = useRef<'casual' | 'smart' | 'ruthless'>('smart');
+  const isMultiplayerRef = useRef(false);
+  const triggerKnifeSwingRef = useRef<(() => void) | null>(null);
+  const mobileMoveRef = useRef({ x: 0, y: 0, sprint: false });
+
+  // Reactive HUD & UI States
+  const [localPlayerId, setLocalPlayerId] = useState('local_0');
+  const [hudTick, setHudTick] = useState(0);
+  const [introPhase, setIntroPhase] = useState<1 | 2>(1);
+  const [cinematicKillerSeat, setCinematicKillerSeat] = useState(4);
+  const [sonarActiveUntil, setSonarActiveUntil] = useState(0);
+  const [nearPrompt, setNearPrompt] = useState<NearbyPrompt | null>(null);
+  const [roomNames, setRoomNames] = useState({ en: 'Grand Saloon', ur: 'Shahi Dining Hall' });
+  const [pointerLocked, setPointerLocked] = useState(false);
+  const [activeTask, setActiveTask] = useState<ShipTask | null>(null);
+  const [forensicToast, setForensicToast] = useState<string | null>(null);
+  const [sabotageMenuOpen, setSabotageMenuOpen] = useState(false);
+  const [disguiseMenuOpen, setDisguiseMenuOpen] = useState(false);
+  const [shieldMenuOpen, setShieldMenuOpen] = useState(false);
+  const [meeting, setMeeting] = useState<MeetingState | null>(null);
+  const [meetingChat, setMeetingChat] = useState<ChatMessage[]>([]);
+  const [gameOver, setGameOver] = useState<GameOverSummary | null>(null);
+
+  // Multiplayer WebSocket, Hotspot Custom Server & Voice Chat State
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsConnectPromiseRef = useRef<Promise<WebSocket> | null>(null);
+  const wsPendingQueueRef = useRef<string[]>([]);
+  const wsClientIdRef = useRef<string>('');
+  const [serverBaseUrl, setServerBaseUrl] = useState('');
+  const [lanIps, setLanIps] = useState<string[]>([]);
+  const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [lobbyCode, setLobbyCode] = useState<string | null>(null);
+  const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
+  const [lobbyHostId, setLobbyHostId] = useState<string>('');
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [lobbyChat, setLobbyChat] = useState<ChatMessage[]>([]);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [speakingIds, setSpeakingIds] = useState<string[]>([]);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const getApiOrigin = useCallback((customUrl: string) => {
+    const trimmed = customUrl.trim().replace(/\/+$/, '');
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    return `http://${trimmed}`;
+  }, []);
+
+  const fetchRoomsAndLan = useCallback(async (overrideUrl?: string) => {
+    try {
+      const origin = getApiOrigin(overrideUrl !== undefined ? overrideUrl : serverBaseUrl);
+      const [netRes, roomRes] = await Promise.all([
+        fetch(`${origin}/api/network-info`),
+        fetch(`${origin}/api/rooms`),
+      ]);
+      if (netRes.ok) {
+        const netData = await netRes.json();
+        setLanIps(netData.lanIps || []);
+      }
+      if (roomRes.ok) {
+        const rData = await roomRes.json();
+        setPublicRooms(rData.rooms || []);
+      }
+      setLobbyError(null);
+    } catch {
+      if ((overrideUrl !== undefined ? overrideUrl : serverBaseUrl).trim()) {
+        setLobbyError(
+          'Unable to reach Hotspot host. On mobile, open http://<HOST_IP>:3000 directly in Chrome/Safari.',
+        );
+      }
+    }
+  }, [getApiOrigin, serverBaseUrl]);
+
+  const ensureWebSocket = useCallback((): Promise<WebSocket> => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      return Promise.resolve(wsRef.current);
+    }
+    if (wsConnectPromiseRef.current && wsRef.current?.readyState === WebSocket.CONNECTING) {
+      return wsConnectPromiseRef.current;
+    }
+
+    const promise = new Promise<WebSocket>((resolve, reject) => {
+      const origin = getApiOrigin(serverBaseUrl);
+      let wsUrl: string;
+      if (origin) {
+        wsUrl = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:') + '/ws';
+      } else {
+        const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+        wsUrl = `${proto}://${window.location.host}/ws`;
+      }
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        wsConnectPromiseRef.current = null;
+        while (wsPendingQueueRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
+          const next = wsPendingQueueRef.current.shift();
+          if (next) ws.send(next);
+        }
+        resolve(ws);
+      };
+      ws.onerror = () => {
+        wsConnectPromiseRef.current = null;
+        wsPendingQueueRef.current = [];
+        reject(new Error('WebSocket connection failed'));
+      };
+      ws.onclose = () => {
+        wsConnectPromiseRef.current = null;
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+      };
+      ws.onmessage = (evt) => {
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(evt.data));
+        } catch {
+          return;
+        }
+        const type = String(msg.type || '');
+        if (type === 'welcome') {
+          wsClientIdRef.current = String(msg.clientId || '');
+        } else if (type === 'room:joined') {
+          setLobbyError(null);
+          setLobbyCode(String(msg.code));
+          wsClientIdRef.current = String(msg.clientId);
+          setLobbyHostId(String(msg.hostId));
+          const list = (msg.players as LobbyPlayer[]) || [];
+          setLobbyPlayers(list);
+          voiceChat.syncPeers(
+            list.map((p) => p.id),
+            wsClientIdRef.current,
+          );
+          setLobbyChat([]);
+          setPhase('lobby');
+        } else if (type === 'room:players') {
+          setLobbyHostId(String(msg.hostId));
+          const list = (msg.players as LobbyPlayer[]) || [];
+          setLobbyPlayers(list);
+          voiceChat.syncPeers(
+            list.map((p) => p.id),
+            wsClientIdRef.current,
+          );
+        } else if (type === 'room:error') {
+          setLobbyError(String(msg.message || 'Unable to join room.'));
+        } else if (type === 'room:chat') {
+          const chatMsg = msg.message as ChatMessage;
+          setLobbyChat((prev) => [...prev.slice(-40), chatMsg]);
+          setMeetingChat((prev) => [...prev.slice(-40), chatMsg]);
+        } else if (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') {
+          void voiceChat.handleSignal(msg);
+        } else if (type === 'rtc:mic_state') {
+          const pid = String(msg.id || '');
+          const enabled = Boolean(msg.micEnabled);
+          setLobbyPlayers((prev) =>
+            prev.map((lp) => (lp.id === pid ? { ...lp, micEnabled: enabled } : lp)),
+          );
+        } else if (type === 'rtc:speaking') {
+          const pid = String(msg.id || '');
+          const speaking = Boolean(msg.speaking);
+          setSpeakingIds((prev) => {
+            if (speaking) return prev.includes(pid) ? prev : [...prev, pid];
+            return prev.filter((id) => id !== pid);
+          });
+        } else if (type === 'match:started') {
+          const assignments = msg.assignments as Array<{
+            id: string;
+            name: string;
+            color: string;
+            colorName: string;
+            isBot: boolean;
+            role: RoleId;
+            team: 'crewmate' | 'imposter';
+            seatIndex: number;
+          }>;
+          bootMatchFromAssignments(assignments, true);
+        } else if (type === 'player:moved') {
+          const pid = String(msg.id);
+          const p = playersRef.current.find((pl) => pl.id === pid);
+          if (p) {
+            p.x = Number(msg.x || 0);
+            p.y = Number(msg.y || 0);
+            p.z = Number(msg.z || 0);
+            p.yaw = Number(msg.yaw || 0);
+            p.speed = Number(msg.speed || 0);
+            p.disguisedAsId = typeof msg.disguisedAsId === 'string' ? msg.disguisedAsId : null;
+          }
+        } else if (type === 'game:kill') {
+          const killerId = String(msg.killerId);
+          const targetId = String(msg.targetId);
+          applyKill(killerId, targetId, false);
+        } else if (type === 'game:task') {
+          const taskId = String(msg.taskId);
+          const t = tasksRef.current.find((tk) => tk.id === taskId);
+          if (t) t.completed = true;
+          setHudTick((v) => v + 1);
+          checkVictory();
+        } else if (type === 'game:sabotage') {
+          const sabType = msg.sabotageType as SabotageType;
+          const fixId = typeof msg.fixId === 'string' ? msg.fixId : undefined;
+          if (fixId) {
+            applyFixSabotage(fixId, false);
+          } else {
+            applySabotage(sabType, false);
+          }
+        } else if (type === 'game:shield') {
+          const targetId = String(msg.targetId);
+          const tp = playersRef.current.find((p) => p.id === targetId);
+          if (tp) tp.shielded = true;
+        } else if (type === 'game:report' || type === 'game:emergency') {
+          const callerId = String(msg.callerId);
+          const bodyId = typeof msg.bodyId === 'string' ? msg.bodyId : undefined;
+          startMeeting(callerId, bodyId ? 'body' : 'emergency', bodyId, false);
+        } else if (type === 'game:vote') {
+          const voterId = String(msg.voterId);
+          const targetId = String(msg.targetId) as string | 'skip';
+          setMeeting((prev) =>
+            prev ? { ...prev, votes: { ...prev.votes, [voterId]: targetId } } : prev,
+          );
+        }
+      };
+    });
+
+    wsConnectPromiseRef.current = promise;
+    return promise;
+  }, [getApiOrigin, serverBaseUrl]);
+
+  const safeSendWs = useCallback((payload: unknown) => {
+    const serialized = JSON.stringify(payload);
+    const ws = wsRef.current;
+    if (!ws) return;
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(serialized);
+    } else if (ws.readyState === WebSocket.CONNECTING) {
+      wsPendingQueueRef.current.push(serialized);
+    }
+  }, []);
+
+  useEffect(() => {
+    voiceChat.configure({
+      sendSignal: (msg) => safeSendWs(msg),
+      sendMicState: (enabled) => safeSendWs({ type: 'rtc:mic_state', micEnabled: enabled }),
+      sendSpeaking: (speaking) => safeSendWs({ type: 'rtc:speaking', speaking }),
+      onLocalSpeakingChange: (speaking) => {
+        const myId = wsClientIdRef.current;
+        if (!myId) return;
+        setSpeakingIds((prev) => {
+          if (speaking) return prev.includes(myId) ? prev : [...prev, myId];
+          return prev.filter((id) => id !== myId);
+        });
+      },
+      onMicChange: (enabled) => {
+        setMicEnabled(enabled);
+        if (enabled) setVoiceError(null);
+      },
+      onError: (message) => {
+        setVoiceError(message);
+      },
+    });
+    return () => {
+      voiceChat.leaveAll();
+    };
+  }, [safeSendWs]);
+
+  const handleToggleMic = useCallback(() => {
+    void voiceChat.toggleMic();
+  }, []);
+
+  const handleChangeServerUrl = useCallback(
+    (newUrl: string) => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      wsConnectPromiseRef.current = null;
+      wsPendingQueueRef.current = [];
+      setServerBaseUrl(newUrl);
+      void fetchRoomsAndLan(newUrl);
+    },
+    [fetchRoomsAndLan],
+  );
+
+  const bootMatchFromAssignments = useCallback(
+    (
+      assignments: Array<{
+        id: string;
+        name: string;
+        color: string;
+        colorName: string;
+        isBot: boolean;
+        role: RoleId;
+        team: 'crewmate' | 'imposter';
+        seatIndex: number;
+      }>,
+      isMulti: boolean,
+    ) => {
+      isMultiplayerRef.current = isMulti;
+      const myId = isMulti ? wsClientIdRef.current : 'local_0';
+      setLocalPlayerId(myId);
+
+      const players: PlayerState[] = assignments.map((a) => {
+        const spawn = SALOON_SPAWNS[a.seatIndex % SALOON_SPAWNS.length];
+        return {
+          id: a.id,
+          name: a.name,
+          color: a.color,
+          colorName: a.colorName,
+          isBot: a.isBot,
+          isLocal: a.id === myId,
+          role: a.role,
+          team: a.team,
+          alive: true,
+          shielded: false,
+          disguisedAsId: null,
+          x: spawn.x,
+          y: 0,
+          z: spawn.z,
+          yaw: spawn.yaw,
+          pitch: 0,
+          speed: 0,
+          inVent: false,
+          killCooldown: a.role === 'assassin' ? 10 : 14,
+          abilityCooldown: 4,
+          tasksCompleted: 0,
+          seatIndex: a.seatIndex,
+        };
+      });
+
+      playersRef.current = players;
+      bodiesRef.current = [];
+      tasksRef.current = DEFAULT_TASKS.map((tk) => ({ ...tk, completed: false }));
+      sabotageRef.current = { active: 'none', timer: 0, cooldown: 8, fixPoints: [] };
+      botBrainsRef.current = createInitialBotBrains(players);
+      matchElapsedRef.current = 0;
+
+      const imposter = players.find((p) => p.team === 'imposter') || players[4];
+      setCinematicKillerSeat(imposter.seatIndex);
+      setIntroPhase(1);
+      setGameOver(null);
+      setMeeting(null);
+      setActiveTask(null);
+      setPhase('intro_cinematic');
+    },
+    [],
+  );
+
+  const handleStartSingleplayer = useCallback(
+    (config: MatchConfig) => {
+      botDifficultyRef.current = config.botDifficulty;
+      const total = Math.max(6, Math.min(10, config.totalPlayers));
+      const ids = ['local_0'];
+      for (let i = 1; i < total; i++) ids.push(`bot_${i}`);
+      const roleMap = assignRoles(ids, config.imposterCount);
+
+      const assignments = ids.map((id, idx) => {
+        const pal = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+        const r = roleMap[id];
+        return {
+          id,
+          name: id === 'local_0' ? settings.playerName || 'Captain' : BOT_NAMES[idx % BOT_NAMES.length],
+          color: pal.hex,
+          colorName: pal.name,
+          isBot: id !== 'local_0',
+          role: r.role,
+          team: r.team,
+          seatIndex: idx,
+        };
+      });
+
+      bootMatchFromAssignments(assignments, false);
+    },
+    [settings.playerName, bootMatchFromAssignments],
+  );
+
+  const handleCreateRoom = useCallback(
+    async (mode: 'lan' | 'online') => {
+      try {
+        setLobbyError(null);
+        await ensureWebSocket();
+        safeSendWs({
+          type: 'room:create',
+          name: settings.playerName || 'Sailor',
+          mode,
+        });
+      } catch {
+        setLobbyError('Could not connect to game server.');
+      }
+    },
+    [ensureWebSocket, safeSendWs, settings.playerName],
+  );
+
+  const handleJoinRoom = useCallback(
+    async (code: string) => {
+      try {
+        setLobbyError(null);
+        await ensureWebSocket();
+        safeSendWs({
+          type: 'room:join',
+          code,
+          name: settings.playerName || 'Sailor',
+        });
+      } catch {
+        setLobbyError('Could not connect to game server.');
+      }
+    },
+    [ensureWebSocket, safeSendWs, settings.playerName],
+  );
+
+  const handleLeaveRoom = useCallback(() => {
+    voiceChat.leaveAll();
+    setSpeakingIds([]);
+    safeSendWs({ type: 'room:leave' });
+    setLobbyCode(null);
+    setLobbyPlayers([]);
+    setPhase('multiplayer_hub');
+    void fetchRoomsAndLan();
+  }, [fetchRoomsAndLan, safeSendWs]);
+
+  const handleLaunchMultiplayer = useCallback(() => {
+    const humanIds = lobbyPlayers.map((p) => p.id);
+    const totalNeeded = 10;
+    const allIds = [...humanIds];
+    for (let i = humanIds.length; i < totalNeeded; i++) {
+      allIds.push(`bot_${i}`);
+    }
+    const roleMap = assignRoles(allIds, 2);
+    const assignments = allIds.map((id, idx) => {
+      const lp = lobbyPlayers.find((p) => p.id === id);
+      const pal = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+      const r = roleMap[id];
+      return {
+        id,
+        name: lp ? lp.name : BOT_NAMES[idx % BOT_NAMES.length],
+        color: lp ? lp.color : pal.hex,
+        colorName: pal.name,
+        isBot: !lp,
+        role: r.role,
+        team: r.team,
+        seatIndex: idx,
+      };
+    });
+
+    safeSendWs({
+      type: 'match:start',
+      assignments,
+      seed: Date.now(),
+    });
+  }, [lobbyPlayers, safeSendWs]);
+
+  // Transition from Intro Cinematic -> Role Reveal -> Playing
+  const handleIntroComplete = useCallback(() => {
+    setPhase('role_reveal');
+    window.setTimeout(() => {
+      setPhase((curr) => (curr === 'role_reveal' ? 'playing' : curr));
+    }, 3400);
+  }, []);
+
+  const checkVictory = useCallback(() => {
+    const players = playersRef.current;
+    const aliveCrew = players.filter((p) => p.alive && p.team === 'crewmate').length;
+    const aliveImp = players.filter((p) => p.alive && p.team === 'imposter').length;
+    const allTasksDone =
+      tasksRef.current.length > 0 && tasksRef.current.every((tk) => tk.completed);
+
+    if (aliveImp === 0) {
+      setGameOver({
+        winner: 'crewmate',
+        reasonEn: 'All Imposters were exposed and tossed overboard!',
+        reasonUr: 'Sare Imposters pakre gaye aur jahaz mehfooz ho gaya!',
+        players: [...players],
+      });
+      setPhase('gameover');
+    } else if (allTasksDone) {
+      setGameOver({
+        winner: 'crewmate',
+        reasonEn: 'All ship systems calibrated — the S.S. Sovereign reached safe harbor!',
+        reasonUr: 'Jahaz ke sare kaam mukammal ho gaye — Crewmates jeet gaye!',
+        players: [...players],
+      });
+      setPhase('gameover');
+    } else if (aliveImp >= aliveCrew) {
+      setGameOver({
+        winner: 'imposter',
+        reasonEn: 'Imposters now control the deck of the S.S. Sovereign.',
+        reasonUr: 'Imposters ne samandari jahaz par qabza kar liya hai!',
+        players: [...players],
+      });
+      setPhase('gameover');
+    }
+  }, []);
+
+  const applyKill = useCallback(
+    (killerId: string, targetId: string, broadcast = true) => {
+      const killer = playersRef.current.find((p) => p.id === killerId);
+      const target = playersRef.current.find((p) => p.id === targetId);
+      if (!killer || !target || !target.alive || target.shielded) return;
+
+      target.alive = false;
+      const room = getRoomAt(target.x, target.z);
+      bodiesRef.current.push({
+        id: `body_${target.id}_${Date.now()}`,
+        playerId: target.id,
+        playerName: target.name,
+        color: target.color,
+        x: target.x,
+        z: target.z,
+        diedAt: matchElapsedRef.current,
+        killerColorHint: killer.colorName,
+        roomId: (room?.id === 'corridor' ? 'saloon' : room?.id) || 'saloon',
+        reported: false,
+      });
+
+      if (killerId === localPlayerId) {
+        triggerKnifeSwingRef.current?.();
+      }
+      if (Math.hypot(target.x - (playersRef.current.find((p) => p.id === localPlayerId)?.x || 0), target.z - (playersRef.current.find((p) => p.id === localPlayerId)?.z || 0)) < 12) {
+        soundEngine.playKnifeSting();
+      }
+
+      if (broadcast && isMultiplayerRef.current) {
+        safeSendWs({ type: 'game:kill', killerId, targetId });
+      }
+      setHudTick((v) => v + 1);
+      checkVictory();
+    },
+    [localPlayerId, checkVictory, safeSendWs],
+  );
+
+  const applySabotage = useCallback((type: SabotageType, broadcast = true) => {
+    if (type === 'none') return;
+    soundEngine.playAlarm();
+    const fixPoints =
+      type === 'lights'
+        ? [{ id: 'fix_lights', roomId: 'cargo' as const, x: -16.5, z: -5.8, fixed: false }]
+        : type === 'comms'
+          ? [{ id: 'fix_comms', roomId: 'comms' as const, x: -16.5, z: -19.5, fixed: false }]
+          : [
+              { id: 'fix_eng1', roomId: 'engine' as const, x: -7, z: 24.5, fixed: false },
+              { id: 'fix_eng2', roomId: 'engine' as const, x: 7, z: 24.5, fixed: false },
+            ];
+
+    sabotageRef.current = {
+      active: type,
+      timer: type === 'engine' || type === 'hull' ? 45 : 0,
+      cooldown: 28,
+      fixPoints,
+    };
+
+    if (broadcast && isMultiplayerRef.current) {
+      safeSendWs({ type: 'game:sabotage', sabotageType: type });
+    }
+    setSabotageMenuOpen(false);
+    setHudTick((v) => v + 1);
+  }, [safeSendWs]);
+
+  const applyFixSabotage = useCallback((fixId: string, broadcast = true) => {
+    const sab = sabotageRef.current;
+    const fp = sab.fixPoints.find((f) => f.id === fixId);
+    if (fp) fp.fixed = true;
+    if (sab.fixPoints.every((f) => f.fixed)) {
+      sab.active = 'none';
+      sab.timer = 0;
+      soundEngine.playTaskComplete();
+    }
+    if (broadcast && isMultiplayerRef.current) {
+      safeSendWs({ type: 'game:sabotage', sabotageType: sab.active, fixId });
+    }
+    setHudTick((v) => v + 1);
+  }, [safeSendWs]);
+
+  const startMeeting = useCallback(
+    (callerId: string, reason: 'emergency' | 'body', bodyId?: string, broadcast = true) => {
+      const caller = playersRef.current.find((p) => p.id === callerId);
+      if (!caller) return;
+
+      let victimName: string | undefined;
+      let victimColor: string | undefined;
+      if (bodyId) {
+        const body = bodiesRef.current.find((b) => b.id === bodyId);
+        if (body) {
+          body.reported = true;
+          victimName = body.playerName;
+          victimColor = body.color;
+        }
+      }
+
+      // Reset players back to Saloon perimeter
+      playersRef.current.forEach((p, idx) => {
+        const sp = SALOON_SPAWNS[idx % SALOON_SPAWNS.length];
+        p.x = sp.x;
+        p.z = sp.z;
+        p.yaw = sp.yaw;
+        p.inVent = false;
+        p.shielded = false;
+        p.disguisedAsId = null;
+      });
+
+      soundEngine.playShipBell();
+      setActiveTask(null);
+      setSabotageMenuOpen(false);
+      setDisguiseMenuOpen(false);
+      setShieldMenuOpen(false);
+
+      setMeeting({
+        callerId,
+        callerName: caller.name,
+        reason,
+        victimName,
+        victimColor,
+        timeRemaining: 35,
+        votes: {},
+        phase: 'voting',
+      });
+      setMeetingChat([]);
+      setPhase('meeting');
+
+      if (broadcast && isMultiplayerRef.current) {
+        safeSendWs({
+          type: reason === 'body' ? 'game:report' : 'game:emergency',
+          callerId,
+          bodyId,
+        });
+      }
+    },
+    [safeSendWs],
+  );
+
+  // Meeting Countdown, Bot Chat & Bot Voting
+  useEffect(() => {
+    if (phase !== 'meeting' || !meeting) return;
+
+    const timer = window.setInterval(() => {
+      setMeeting((prev) => {
+        if (!prev) return null;
+        const nextTime = prev.timeRemaining - 1;
+
+        if (prev.phase === 'voting') {
+          // Trigger AI bot chat & votes naturally during voting
+          const bots = playersRef.current.filter((p) => p.isBot && p.alive);
+          if (nextTime === 32 || nextTime === 26 || nextTime === 20) {
+            const speaker = bots[Math.floor(Math.random() * bots.length)];
+            if (speaker) {
+              const text = generateBotMeetingChat(
+                speaker,
+                playersRef.current,
+                bodiesRef.current,
+                settings.language,
+              );
+              setMeetingChat((c) => [
+                ...c.slice(-40),
+                {
+                  id: `botchat_${Date.now()}_${Math.random()}`,
+                  senderId: speaker.id,
+                  senderName: speaker.name,
+                  senderColor: speaker.color,
+                  text,
+                  timestamp: Date.now(),
+                },
+              ]);
+            }
+          }
+
+          // Bots cast votes gradually
+          const updatedVotes = { ...prev.votes };
+          bots.forEach((b) => {
+            if (!updatedVotes[b.id] && (nextTime < 22 && Math.random() < 0.35 || nextTime <= 3)) {
+              const aliveCandidates = playersRef.current.filter((p) => p.alive && p.id !== b.id);
+              if (Math.random() < 0.28 || aliveCandidates.length === 0) {
+                updatedVotes[b.id] = 'skip';
+              } else {
+                const pick = aliveCandidates[Math.floor(Math.random() * aliveCandidates.length)];
+                updatedVotes[b.id] = pick.id;
+              }
+            }
+          });
+
+          const allAliveVoted = playersRef.current
+            .filter((p) => p.alive)
+            .every((p) => Boolean(updatedVotes[p.id]));
+
+          if (nextTime <= 0 || allAliveVoted) {
+            // Tally votes (Captain counts 2x!)
+            const tally: Record<string, number> = {};
+            let skipVotes = 0;
+            Object.entries(updatedVotes).forEach(([voterId, target]) => {
+              const voter = playersRef.current.find((vp) => vp.id === voterId);
+              const weight = voter?.role === 'captain' ? 2 : 1;
+              if (target === 'skip') skipVotes += weight;
+              else tally[target] = (tally[target] || 0) + weight;
+            });
+
+            let topId: string | null = null;
+            let topScore = 0;
+            let tie = false;
+            Object.entries(tally).forEach(([id, score]) => {
+              if (score > topScore) {
+                topScore = score;
+                topId = id;
+                tie = false;
+              } else if (score === topScore) {
+                tie = true;
+              }
+            });
+
+            let ejectedName: string | undefined;
+            let ejectedWasImposter: boolean | undefined;
+            let msgEn = 'No one was thrown overboard (Tie / Skipped).';
+            let msgUr = 'Kisi ko jahaz se nahi phenka gaya (Vote barabar ya skip).';
+
+            if (topId && !tie && topScore > skipVotes) {
+              const victim = playersRef.current.find((p) => p.id === topId);
+              if (victim) {
+                victim.alive = false;
+                ejectedName = victim.name;
+                ejectedWasImposter = victim.team === 'imposter';
+                msgEn = `${victim.name} was tossed into the sea — they ${
+                  ejectedWasImposter ? 'WERE an Imposter!' : 'were NOT an Imposter.'
+                }`;
+                msgUr = `${victim.name} ko samandar mein phenk diya gaya — woh ${
+                  ejectedWasImposter ? 'Imposter THAY!' : 'Imposter NAHI thay.'
+                }`;
+              }
+            }
+
+            return {
+              ...prev,
+              votes: updatedVotes,
+              phase: 'results',
+              timeRemaining: 4,
+              ejectedName,
+              ejectedWasImposter,
+              resultMessageEn: msgEn,
+              resultMessageUr: msgUr,
+            };
+          }
+
+          return { ...prev, timeRemaining: nextTime, votes: updatedVotes };
+        }
+
+        if (prev.phase === 'results' && nextTime <= 0) {
+          // End meeting -> check victory or resume playing
+          window.setTimeout(() => {
+            setMeeting(null);
+            const aliveCrew = playersRef.current.filter((p) => p.alive && p.team === 'crewmate').length;
+            const aliveImp = playersRef.current.filter((p) => p.alive && p.team === 'imposter').length;
+            if (aliveImp === 0 || aliveImp >= aliveCrew) {
+              checkVictory();
+            } else {
+              setPhase('playing');
+            }
+          }, 0);
+          return prev;
+        }
+
+        return { ...prev, timeRemaining: nextTime };
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [phase, Boolean(meeting), settings.language, checkVictory]);
+
+  // Per-frame Gameplay Step (Cooldowns, Bots, Sabotage Crisis, Multiplayer Sync)
+  const lastSyncRef = useRef(0);
+  const handleStepGameplay = useCallback(
+    (dt: number) => {
+      matchElapsedRef.current += dt;
+
+      const local = playersRef.current.find((p) => p.id === localPlayerId);
+      if (local) {
+        if (local.killCooldown > 0) local.killCooldown = Math.max(0, local.killCooldown - dt);
+        if (local.abilityCooldown > 0) local.abilityCooldown = Math.max(0, local.abilityCooldown - dt);
+      }
+
+      // Sabotage timer
+      const sab = sabotageRef.current;
+      if (sab.cooldown > 0) sab.cooldown = Math.max(0, sab.cooldown - dt);
+      if (sab.active === 'engine' || sab.active === 'hull') {
+        sab.timer -= dt;
+        if (sab.timer <= 0) {
+          setGameOver({
+            winner: 'imposter',
+            reasonEn: `Critical ship ${sab.active} sabotage overwhelmed the S.S. Sovereign!`,
+            reasonUr: `Jahaz ka ${sab.active} tabah ho gaya — Imposters jeet gaye!`,
+            players: [...playersRef.current],
+          });
+          setPhase('gameover');
+          return;
+        }
+      }
+
+      // Multiplayer position broadcast (15Hz)
+      if (isMultiplayerRef.current && local && matchElapsedRef.current - lastSyncRef.current > 0.066) {
+        lastSyncRef.current = matchElapsedRef.current;
+        safeSendWs({
+          type: 'player:move',
+          x: local.x,
+          y: local.y,
+          z: local.z,
+          yaw: local.yaw,
+          speed: local.speed,
+          disguisedAsId: local.disguisedAsId,
+        });
+      }
+
+      // AI Bots Step (Host or Singleplayer runs bot brain)
+      const isHostOrSp = !isMultiplayerRef.current || lobbyHostId === wsClientIdRef.current;
+      const botEvents = stepBots(
+        dt,
+        playersRef.current,
+        bodiesRef.current,
+        tasksRef.current,
+        botBrainsRef.current,
+        botDifficultyRef.current,
+        isHostOrSp,
+      );
+
+      for (const ev of botEvents) {
+        if (ev.type === 'kill' && ev.targetId) {
+          applyKill(ev.actorId, ev.targetId, true);
+        } else if (ev.type === 'report' && ev.bodyId) {
+          startMeeting(ev.actorId, 'body', ev.bodyId, true);
+        } else if (ev.type === 'task') {
+          const pending = tasksRef.current.find((tk) => !tk.completed);
+          if (pending) {
+            pending.completed = true;
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'game:task', taskId: pending.id });
+            }
+            checkVictory();
+          }
+        }
+      }
+
+      // Periodic UI refresh (~5Hz) for cooldown counters & minimap dot
+      if (Math.floor((matchElapsedRef.current - dt) * 5) !== Math.floor(matchElapsedRef.current * 5)) {
+        setHudTick((v) => v + 1);
+      }
+    },
+    [localPlayerId, lobbyHostId, applyKill, startMeeting, checkVictory, safeSendWs],
+  );
+
+  // Keyboard & HUD Action Handler
+  const handleActionKey = useCallback(
+    (key: 'E' | 'F' | 'R' | 'Q' | 'V' | 'Tab') => {
+      const local = playersRef.current.find((p) => p.id === localPlayerId);
+      if (!local || !local.alive) return;
+
+      if (key === 'E' && nearPrompt) {
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        if (nearPrompt.kind === 'task') {
+          const t = tasksRef.current.find((tk) => tk.id === nearPrompt.targetId);
+          if (t && !t.completed) setActiveTask(t);
+        } else if (nearPrompt.kind === 'bell') {
+          startMeeting(local.id, 'emergency', undefined, true);
+        } else if (nearPrompt.kind === 'fix') {
+          applyFixSabotage(nearPrompt.targetId, true);
+        }
+      } else if (key === 'R') {
+        const body = bodiesRef.current.find(
+          (b) => !b.reported && Math.hypot(b.x - local.x, b.z - local.z) < 3.2,
+        );
+        if (body) {
+          if (local.role === 'medic') {
+            const age = Math.max(1, Math.round(matchElapsedRef.current - body.diedAt));
+            setForensicToast(
+              settings.language === 'ur'
+                ? `Forensic Clue: ${age}s pehle qatl hua · Qatil ka rang ${body.killerColorHint} ke qareeb hai!`
+                : `Medic Forensics: Died ${age}s ago · Trace of ${body.killerColorHint} pigment found!`,
+            );
+            window.setTimeout(() => setForensicToast(null), 5000);
+          }
+          startMeeting(local.id, 'body', body.id, true);
+        }
+      } else if (key === 'F' && local.team === 'imposter' && local.killCooldown <= 0) {
+        const target = playersRef.current.find(
+          (p) =>
+            p.alive &&
+            !p.shielded &&
+            p.team === 'crewmate' &&
+            Math.hypot(p.x - local.x, p.z - local.z) < 2.7,
+        );
+        if (target) {
+          local.killCooldown = local.role === 'assassin' ? 12 : 18;
+          applyKill(local.id, target.id, true);
+        }
+      } else if (key === 'V' && local.team === 'imposter') {
+        const currentVent = SHIP_VENTS.find((v) => Math.hypot(v.x - local.x, v.z - local.z) < 2.4);
+        if (currentVent) {
+          const nextId = currentVent.linksTo[0];
+          const dest = SHIP_VENTS.find((v) => v.id === nextId);
+          if (dest) {
+            soundEngine.playUiClick();
+            local.x = dest.x;
+            local.z = dest.z;
+          }
+        }
+      } else if (key === 'Tab' && local.team === 'imposter') {
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        setSabotageMenuOpen((v) => !v);
+      } else if (key === 'Q' && local.abilityCooldown <= 0) {
+        const def = ROLES[local.role];
+        local.abilityCooldown = def.abilityCooldown;
+        soundEngine.playUiClick();
+
+        if (local.role === 'captain') {
+          startMeeting(local.id, 'emergency', undefined, true);
+        } else if (local.role === 'medic') {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setShieldMenuOpen(true);
+        } else if (local.role === 'engineer') {
+          const sab = sabotageRef.current;
+          if (sab.active !== 'none') {
+            sab.fixPoints.forEach((fp) => (fp.fixed = true));
+            sab.active = 'none';
+            sab.timer = 0;
+            soundEngine.playTaskComplete();
+          } else {
+            const nextTask = tasksRef.current.find((tk) => !tk.completed);
+            if (nextTask) {
+              nextTask.completed = true;
+              soundEngine.playTaskComplete();
+              checkVictory();
+            }
+          }
+        } else if (local.role === 'navigator') {
+          setSonarActiveUntil(performance.now() / 1000 + 8);
+        } else if (local.role === 'assassin') {
+          local.killCooldown = Math.max(0, local.killCooldown - 6);
+        } else if (local.role === 'saboteur') {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setSabotageMenuOpen(true);
+        } else if (local.role === 'deceiver') {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setDisguiseMenuOpen(true);
+        }
+      }
+    },
+    [localPlayerId, nearPrompt, settings.language, startMeeting, applyFixSabotage, applyKill, checkVictory],
+  );
+
+  // Determine 3D Viewport Mode
+  const viewportMode: ViewportMode =
+    phase === 'intro_cinematic'
+      ? 'intro_cinematic'
+      : phase === 'playing'
+        ? 'playing'
+        : phase === 'meeting' || phase === 'role_reveal' || phase === 'gameover'
+          ? 'frozen'
+          : 'menu_preview';
+
+  const localPlayer = playersRef.current.find((p) => p.id === localPlayerId);
+  void hudTick; // keeps HUD reactive on cooldowns/tasks
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#05080f]">
+      {/* Dedicated Three.js WebGL Mount */}
+      <ShipViewport
+        mode={viewportMode}
+        settings={settings}
+        playersRef={playersRef}
+        bodiesRef={bodiesRef}
+        tasksRef={tasksRef}
+        sabotageRef={sabotageRef}
+        localPlayerId={localPlayerId}
+        sonarActiveUntil={sonarActiveUntil}
+        cinematicKillerSeatIndex={cinematicKillerSeat}
+        onIntroPhaseChange={setIntroPhase}
+        onIntroComplete={handleIntroComplete}
+        onStepGameplay={handleStepGameplay}
+        onNearbyChange={(prompt, en, ur) => {
+          setNearPrompt(prompt);
+          setRoomNames({ en, ur });
+        }}
+        onActionKey={handleActionKey}
+        onPointerLockChange={setPointerLocked}
+        triggerKnifeSwingRef={triggerKnifeSwingRef}
+        mobileMoveRef={mobileMoveRef}
+      />
+
+      {/* Splash, Main Menu, Options, Singleplayer, Multiplayer & Quit UI */}
+      {(phase === 'splash' ||
+        phase === 'menu' ||
+        phase === 'singleplayer_setup' ||
+        phase === 'multiplayer_hub' ||
+        phase === 'lobby' ||
+        phase === 'options' ||
+        phase === 'quit') && (
+        <SplashAndMenu
+          phase={phase}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onNavigate={setPhase}
+          onStartSingleplayer={handleStartSingleplayer}
+          lanIps={lanIps}
+          publicRooms={publicRooms}
+          serverBaseUrl={serverBaseUrl}
+          onChangeServerUrl={handleChangeServerUrl}
+          onRefreshRooms={() => void fetchRoomsAndLan()}
+          lobbyCode={lobbyCode}
+          lobbyPlayers={lobbyPlayers}
+          isLobbyHost={lobbyHostId === wsClientIdRef.current}
+          lobbyError={lobbyError}
+          lobbyChat={lobbyChat}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
+          onSendLobbyChat={(text) => {
+            safeSendWs({ type: 'room:chat', text });
+          }}
+          onLaunchMultiplayer={handleLaunchMultiplayer}
+          micEnabled={micEnabled}
+          speakingIds={speakingIds}
+          voiceError={voiceError}
+          onToggleMic={handleToggleMic}
+        />
+      )}
+
+      {/* First-Person HUD, Intro Cinematic Subtitles, Role Reveal & Game Over */}
+      <GameHud
+        phase={phase}
+        language={settings.language}
+        players={playersRef.current}
+        localPlayer={localPlayer}
+        tasks={tasksRef.current}
+        sabotage={sabotageRef.current}
+        roomNameEn={roomNames.en}
+        roomNameUr={roomNames.ur}
+        nearPrompt={nearPrompt}
+        pointerLocked={pointerLocked}
+        introPhase={introPhase}
+        onSkipIntro={handleIntroComplete}
+        forensicToast={forensicToast}
+        sabotageMenuOpen={sabotageMenuOpen}
+        disguiseMenuOpen={disguiseMenuOpen}
+        shieldMenuOpen={shieldMenuOpen}
+        onClosePickers={() => {
+          setSabotageMenuOpen(false);
+          setDisguiseMenuOpen(false);
+          setShieldMenuOpen(false);
+        }}
+        onTriggerSabotage={(type) => applySabotage(type, true)}
+        onSelectDisguise={(targetId) => {
+          if (localPlayer) {
+            localPlayer.disguisedAsId = targetId;
+            setDisguiseMenuOpen(false);
+            window.setTimeout(() => {
+              if (localPlayer) localPlayer.disguisedAsId = null;
+            }, 15000);
+          }
+        }}
+        onSelectShield={(targetId) => {
+          const tp = playersRef.current.find((p) => p.id === targetId);
+          if (tp) {
+            tp.shielded = true;
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'game:shield', targetId });
+            }
+            window.setTimeout(() => {
+              tp.shielded = false;
+            }, 20000);
+          }
+          setShieldMenuOpen(false);
+        }}
+        onActionKey={handleActionKey}
+        gameOver={gameOver}
+        onReturnToMenu={() => {
+          voiceChat.leaveAll();
+          setSpeakingIds([]);
+          setPhase('menu');
+        }}
+        isMultiplayer={isMultiplayerRef.current}
+        micEnabled={micEnabled}
+        speakingIds={speakingIds}
+        onToggleMic={handleToggleMic}
+        touchControls={settings.touchControls}
+        mobileMoveRef={mobileMoveRef}
+      />
+
+      {/* Interactive Task Mini-Game Modal */}
+      {phase === 'playing' && activeTask && localPlayer && (
+        <TaskMiniGameModal
+          task={activeTask}
+          playerRole={localPlayer.role}
+          language={settings.language}
+          onComplete={(taskId) => {
+            const tk = tasksRef.current.find((item) => item.id === taskId);
+            if (tk) tk.completed = true;
+            if (localPlayer) localPlayer.tasksCompleted += 1;
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'game:task', taskId });
+            }
+            setActiveTask(null);
+            setHudTick((v) => v + 1);
+            checkVictory();
+          }}
+          onClose={() => setActiveTask(null)}
+        />
+      )}
+
+      {/* Saloon Debate & Voting Screen */}
+      {phase === 'meeting' && meeting && (
+        <MeetingModal
+          meeting={meeting}
+          players={playersRef.current}
+          localPlayerId={localPlayerId}
+          chatMessages={meetingChat}
+          language={settings.language}
+          onCastVote={(targetId) => {
+            setMeeting((prev) =>
+              prev ? { ...prev, votes: { ...prev.votes, [localPlayerId]: targetId } } : prev,
+            );
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'game:vote', voterId: localPlayerId, targetId });
+            }
+          }}
+          onSendChat={(text) => {
+            if (!localPlayer) return;
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'room:chat', text });
+            } else {
+              setMeetingChat((prev) => [
+                ...prev.slice(-40),
+                {
+                  id: `chat_${Date.now()}`,
+                  senderId: localPlayer.id,
+                  senderName: localPlayer.name,
+                  senderColor: localPlayer.color,
+                  text,
+                  timestamp: Date.now(),
+                },
+              ]);
+            }
+          }}
+          isMultiplayer={isMultiplayerRef.current}
+          micEnabled={micEnabled}
+          speakingIds={speakingIds}
+          onToggleMic={handleToggleMic}
+        />
+      )}
+    </div>
+  );
+}

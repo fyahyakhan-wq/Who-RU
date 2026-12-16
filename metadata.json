@@ -1,0 +1,6 @@
+{
+  "name": "Who RU",
+  "description": "First-person 3D maritime social deduction mystery game by FarFX Games set aboard a richly decorated ocean ship with distinct Crewmate and Imposter roles.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
