@@ -25,6 +25,11 @@ import { TaskMiniGameModal } from './components/TaskMiniGameModal';
 import { MeetingModal } from './components/MeetingModal';
 import { GameHud } from './components/GameHud';
 import { voiceChat } from './engine/voiceChat';
+import {
+  getMobileLanIps,
+  isMobileNativeHostAvailable,
+  startMobileLanHost,
+} from './engine/lanHostBridge';
 
 const SETTINGS_KEY = 'whoru_farfx_settings_v1';
 
@@ -143,8 +148,14 @@ export default function App() {
   }, []);
 
   const fetchRoomsAndLan = useCallback(async (overrideUrl?: string) => {
+    const targetUrl = overrideUrl !== undefined ? overrideUrl : serverBaseUrl;
+    if (!targetUrl.trim() && isMobileNativeHostAvailable()) {
+      const ips = await getMobileLanIps();
+      setLanIps(ips);
+      return;
+    }
     try {
-      const origin = getApiOrigin(overrideUrl !== undefined ? overrideUrl : serverBaseUrl);
+      const origin = getApiOrigin(targetUrl);
       const [netRes, roomRes] = await Promise.all([
         fetch(`${origin}/api/network-info`),
         fetch(`${origin}/api/rooms`),
@@ -159,24 +170,30 @@ export default function App() {
       }
       setLobbyError(null);
     } catch {
-      if ((overrideUrl !== undefined ? overrideUrl : serverBaseUrl).trim()) {
+      if (targetUrl.trim()) {
         setLobbyError(
-          'Unable to reach Hotspot host. On mobile, open http://<HOST_IP>:3000 directly in Chrome/Safari.',
+          'Unable to reach Hotspot host. Check Hotspot Wi-Fi and IP:3000.',
         );
       }
     }
   }, [getApiOrigin, serverBaseUrl]);
 
-  const ensureWebSocket = useCallback((): Promise<WebSocket> => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+  const ensureWebSocket = useCallback((overrideUrl?: string): Promise<WebSocket> => {
+    if (!overrideUrl && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       return Promise.resolve(wsRef.current);
     }
-    if (wsConnectPromiseRef.current && wsRef.current?.readyState === WebSocket.CONNECTING) {
+    if (!overrideUrl && wsConnectPromiseRef.current && wsRef.current?.readyState === WebSocket.CONNECTING) {
       return wsConnectPromiseRef.current;
+    }
+    if (overrideUrl && wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+      wsConnectPromiseRef.current = null;
+      wsPendingQueueRef.current = [];
     }
 
     const promise = new Promise<WebSocket>((resolve, reject) => {
-      const origin = getApiOrigin(serverBaseUrl);
+      const origin = getApiOrigin(overrideUrl !== undefined ? overrideUrl : serverBaseUrl);
       let wsUrl: string;
       if (origin) {
         wsUrl = origin.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:') + '/ws';
@@ -472,7 +489,16 @@ export default function App() {
     async (mode: 'lan' | 'online') => {
       try {
         setLobbyError(null);
-        await ensureWebSocket();
+        let targetBase: string | undefined;
+        if (isMobileNativeHostAvailable() && (mode === 'lan' || !serverBaseUrl.trim())) {
+          const started = await startMobileLanHost(3000);
+          if (started) {
+            targetBase = started.baseUrl;
+            setServerBaseUrl(started.baseUrl);
+            setLanIps(started.lanIps);
+          }
+        }
+        await ensureWebSocket(targetBase);
         safeSendWs({
           type: 'room:create',
           name: settings.playerName || 'Sailor',
@@ -482,13 +508,17 @@ export default function App() {
         setLobbyError('Could not connect to game server.');
       }
     },
-    [ensureWebSocket, safeSendWs, settings.playerName],
+    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName],
   );
 
   const handleJoinRoom = useCallback(
     async (code: string) => {
       try {
         setLobbyError(null);
+        if (isMobileNativeHostAvailable() && !serverBaseUrl.trim()) {
+          setLobbyError('Enter Host Hotspot IP (e.g. 192.168.43.1:3000) and tap Connect first.');
+          return;
+        }
         await ensureWebSocket();
         safeSendWs({
           type: 'room:join',
@@ -499,7 +529,7 @@ export default function App() {
         setLobbyError('Could not connect to game server.');
       }
     },
-    [ensureWebSocket, safeSendWs, settings.playerName],
+    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName],
   );
 
   const handleLeaveRoom = useCallback(() => {

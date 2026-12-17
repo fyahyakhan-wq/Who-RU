@@ -1,0 +1,749 @@
+package com.farfxgames.whoru;
+
+import android.content.res.AssetManager;
+import android.util.Base64;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@CapacitorPlugin(name = "LanHost")
+public class LanHostPlugin extends Plugin {
+
+    private static final String WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    private static final String[] PALETTE = {
+        "#e11d48", "#2563eb", "#10b981", "#f59e0b", "#8b5cf6",
+        "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#e2e8f0"
+    };
+
+    private ServerSocket serverSocket;
+    private volatile boolean running = false;
+    private int activePort = 3000;
+    private ExecutorService pool;
+    private final Map<String, GameRoom> rooms = new ConcurrentHashMap<>();
+    private final Random random = new Random();
+
+    private static class ConnectedPlayer {
+        String id;
+        String name;
+        String color;
+        boolean isHost;
+        boolean ready;
+        boolean micEnabled;
+        WsClient client;
+        double x, y, z, yaw;
+        String disguisedAsId;
+    }
+
+    private static class GameRoom {
+        String code;
+        String hostId;
+        String status = "lobby";
+        String mode = "lan";
+        final Map<String, ConnectedPlayer> players = new ConcurrentHashMap<>();
+    }
+
+    private class WsClient {
+        final Socket socket;
+        final OutputStream out;
+        final String clientId;
+        String activeRoomCode = null;
+        volatile boolean open = true;
+
+        WsClient(Socket socket, OutputStream out, String clientId) {
+            this.socket = socket;
+            this.out = out;
+            this.clientId = clientId;
+        }
+
+        synchronized void sendJson(JSONObject obj) {
+            if (!open) return;
+            try {
+                byte[] payload = obj.toString().getBytes(StandardCharsets.UTF_8);
+                int len = payload.length;
+                ByteArrayOutputStream frame = new ByteArrayOutputStream(len + 10);
+                frame.write(0x81); // FIN + Text frame
+                if (len <= 125) {
+                    frame.write(len);
+                } else if (len <= 65535) {
+                    frame.write(126);
+                    frame.write((len >> 8) & 0xFF);
+                    frame.write(len & 0xFF);
+                } else {
+                    frame.write(127);
+                    for (int i = 7; i >= 0; i--) {
+                        frame.write((int) (((long) len >> (i * 8)) & 0xFF));
+                    }
+                }
+                frame.write(payload);
+                out.write(frame.toByteArray());
+                out.flush();
+            } catch (IOException e) {
+                close();
+            }
+        }
+
+        synchronized void sendPong(byte[] data) {
+            if (!open) return;
+            try {
+                int len = Math.min(125, data.length);
+                out.write(0x8A);
+                out.write(len);
+                if (len > 0) out.write(data, 0, len);
+                out.flush();
+            } catch (IOException ignored) {
+            }
+        }
+
+        void close() {
+            open = false;
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    @PluginMethod
+    public void getLanIps(PluginCall call) {
+        JSObject ret = new JSObject();
+        JSArray arr = new JSArray();
+        for (String ip : detectLanIps()) {
+            arr.put(ip);
+        }
+        ret.put("lanIps", arr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startServer(PluginCall call) {
+        int port = call.getInt("port", 3000);
+        try {
+            if (!running) {
+                activePort = port;
+                serverSocket = new ServerSocket(port);
+                running = true;
+                pool = Executors.newCachedThreadPool();
+                pool.submit(this::acceptLoop);
+            }
+            JSObject ret = new JSObject();
+            ret.put("running", true);
+            ret.put("port", activePort);
+            JSArray arr = new JSArray();
+            for (String ip : detectLanIps()) {
+                arr.put(ip);
+            }
+            ret.put("lanIps", arr);
+            call.resolve(ret);
+        } catch (IOException e) {
+            call.reject("Could not start mobile LAN server: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void stopServer(PluginCall call) {
+        shutdownServer();
+        JSObject ret = new JSObject();
+        ret.put("running", false);
+        call.resolve(ret);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        shutdownServer();
+        super.handleOnDestroy();
+    }
+
+    private void shutdownServer() {
+        running = false;
+        if (serverSocket != null) {
+            try {
+                serverSocket.close();
+            } catch (IOException ignored) {
+            }
+            serverSocket = null;
+        }
+        if (pool != null) {
+            pool.shutdownNow();
+            pool = null;
+        }
+        rooms.clear();
+    }
+
+    private void acceptLoop() {
+        while (running && serverSocket != null && !serverSocket.isClosed()) {
+            try {
+                Socket clientSock = serverSocket.accept();
+                if (pool != null) {
+                    pool.submit(() -> handleConnection(clientSock));
+                }
+            } catch (IOException e) {
+                if (!running) break;
+            }
+        }
+    }
+
+    private void handleConnection(Socket socket) {
+        try {
+            BufferedInputStream rawIn = new BufferedInputStream(socket.getInputStream());
+            OutputStream out = socket.getOutputStream();
+
+            StringBuilder headerBuf = new StringBuilder();
+            int cur;
+            while ((cur = rawIn.read()) != -1) {
+                headerBuf.append((char) cur);
+                int len = headerBuf.length();
+                if (len >= 4 && headerBuf.substring(len - 4).equals("\r\n\r\n")) {
+                    break;
+                }
+                if (len > 16384) {
+                    socket.close();
+                    return;
+                }
+            }
+
+            String headerStr = headerBuf.toString();
+            if (headerStr.isEmpty()) {
+                socket.close();
+                return;
+            }
+
+            String[] lines = headerStr.split("\r\n");
+            String[] reqParts = lines[0].split(" ");
+            String method = reqParts.length > 0 ? reqParts[0].toUpperCase(Locale.US) : "GET";
+            String fullPath = reqParts.length > 1 ? reqParts[1] : "/";
+            String pathOnly = fullPath.split("\\?")[0];
+
+            String upgrade = "";
+            String wsKey = "";
+            for (int i = 1; i < lines.length; i++) {
+                int idx = lines[i].indexOf(':');
+                if (idx > 0) {
+                    String k = lines[i].substring(0, idx).trim().toLowerCase(Locale.US);
+                    String v = lines[i].substring(idx + 1).trim();
+                    if (k.equals("upgrade")) upgrade = v.toLowerCase(Locale.US);
+                    else if (k.equals("sec-websocket-key")) wsKey = v;
+                }
+            }
+
+            if ("websocket".equals(upgrade) && "/ws".equals(pathOnly) && !wsKey.isEmpty()) {
+                handleWebSocket(socket, rawIn, out, wsKey);
+            } else {
+                handleHttp(method, pathOnly, out);
+                socket.close();
+            }
+        } catch (Exception ignored) {
+            try {
+                socket.close();
+            } catch (IOException ignored2) {
+            }
+        }
+    }
+
+    private void handleHttp(String method, String pathOnly, OutputStream out) throws Exception {
+        if ("OPTIONS".equals(method)) {
+            writeHttpResponse(out, "204 No Content", "text/plain", new byte[0]);
+            return;
+        }
+        if ("/api/health".equals(pathOnly)) {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", true);
+            obj.put("rooms", rooms.size());
+            writeHttpResponse(out, "200 OK", "application/json; charset=utf-8",
+                obj.toString().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/api/network-info".equals(pathOnly)) {
+            JSONObject obj = new JSONObject();
+            JSONArray arr = new JSONArray();
+            for (String ip : detectLanIps()) arr.put(ip);
+            obj.put("lanIps", arr);
+            obj.put("port", activePort);
+            writeHttpResponse(out, "200 OK", "application/json; charset=utf-8",
+                obj.toString().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/api/rooms".equals(pathOnly)) {
+            JSONArray list = new JSONArray();
+            for (GameRoom r : rooms.values()) {
+                ConnectedPlayer host = r.players.get(r.hostId);
+                JSONObject item = new JSONObject();
+                item.put("code", r.code);
+                item.put("hostName", host != null ? host.name : "Captain");
+                item.put("playerCount", r.players.size());
+                item.put("maxPlayers", 10);
+                item.put("status", r.status);
+                item.put("mode", r.mode);
+                list.put(item);
+            }
+            JSONObject obj = new JSONObject();
+            obj.put("rooms", list);
+            writeHttpResponse(out, "200 OK", "application/json; charset=utf-8",
+                obj.toString().getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
+        String rel = pathOnly.equals("/") ? "index.html" : pathOnly.replaceAll("^/+", "");
+        if (rel.contains("..")) {
+            writeHttpResponse(out, "403 Forbidden", "text/plain", new byte[0]);
+            return;
+        }
+
+        AssetManager assets = getContext().getAssets();
+        byte[] fileBytes = readAssetBytes(assets, "public/" + rel);
+        String servedName = rel;
+        if (fileBytes == null) {
+            fileBytes = readAssetBytes(assets, "public/index.html");
+            servedName = "index.html";
+        }
+        if (fileBytes == null) {
+            writeHttpResponse(out, "404 Not Found", "text/plain",
+                "Not Found".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        writeHttpResponse(out, "200 OK", guessMime(servedName), fileBytes);
+    }
+
+    private byte[] readAssetBytes(AssetManager assets, String path) {
+        try (InputStream is = assets.open(path);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void writeHttpResponse(OutputStream out, String status, String mime, byte[] body) throws IOException {
+        String headers = "HTTP/1.1 " + status + "\r\n" +
+            "Content-Type: " + mime + "\r\n" +
+            "Content-Length: " + body.length + "\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Allow-Methods: GET,POST,OPTIONS\r\n" +
+            "Access-Control-Allow-Headers: Content-Type\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Connection: close\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        if (body.length > 0) out.write(body);
+        out.flush();
+    }
+
+    private String guessMime(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript; charset=utf-8";
+        if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json; charset=utf-8";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        return "application/octet-stream";
+    }
+
+    private void handleWebSocket(Socket socket, BufferedInputStream rawIn, OutputStream out, String wsKey) throws Exception {
+        try {
+            socket.setTcpNoDelay(true);
+        } catch (Exception ignored) {
+        }
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        byte[] hash = sha1.digest((wsKey + WS_MAGIC).getBytes(StandardCharsets.US_ASCII));
+        String accept = Base64.encodeToString(hash, Base64.NO_WRAP);
+
+        String resp = "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+        out.write(resp.getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+
+        String clientId = "p_" + Integer.toHexString(random.nextInt(0xFFFFFF));
+        WsClient client = new WsClient(socket, out, clientId);
+
+        JSONObject welcome = new JSONObject();
+        welcome.put("type", "welcome");
+        welcome.put("clientId", clientId);
+        client.sendJson(welcome);
+
+        DataInputStream din = new DataInputStream(rawIn);
+        ByteArrayOutputStream fragmentBuf = new ByteArrayOutputStream();
+        try {
+            while (client.open && running) {
+                int b0 = din.read();
+                if (b0 == -1) break;
+                int b1 = din.read();
+                if (b1 == -1) break;
+
+                boolean fin = (b0 & 0x80) != 0;
+                int opcode = b0 & 0x0F;
+                boolean masked = (b1 & 0x80) != 0;
+                long payloadLen = b1 & 0x7F;
+
+                if (payloadLen == 126) {
+                    payloadLen = din.readUnsignedShort();
+                } else if (payloadLen == 127) {
+                    payloadLen = din.readLong();
+                }
+
+                if (payloadLen < 0 || payloadLen > 4_000_000) break;
+
+                byte[] mask = new byte[4];
+                if (masked) din.readFully(mask);
+
+                byte[] data = new byte[(int) payloadLen];
+                din.readFully(data);
+                if (masked) {
+                    for (int i = 0; i < data.length; i++) {
+                        data[i] = (byte) (data[i] ^ mask[i % 4]);
+                    }
+                }
+
+                if (opcode == 0x8) { // Close
+                    break;
+                } else if (opcode == 0x9) { // Ping
+                    client.sendPong(data);
+                    continue;
+                } else if (opcode == 0xA) { // Pong
+                    continue;
+                } else if (opcode == 0x1 || opcode == 0x0) {
+                    fragmentBuf.write(data);
+                    if (fin) {
+                        String text = new String(fragmentBuf.toByteArray(), StandardCharsets.UTF_8);
+                        fragmentBuf.reset();
+                        onWsMessage(client, text);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        } finally {
+            client.close();
+            if (client.activeRoomCode != null) {
+                GameRoom r = rooms.get(client.activeRoomCode);
+                if (r != null) leaveRoom(r, clientId);
+            }
+        }
+    }
+
+    private void onWsMessage(WsClient client, String raw) {
+        try {
+            JSONObject msg = new JSONObject(raw);
+            String type = msg.optString("type", "");
+
+            if ("room:create".equals(type)) {
+                String name = clampStr(msg.optString("name", "Sailor"), 18);
+                String mode = "lan".equals(msg.optString("mode")) ? "lan" : "online";
+                String code = generateRoomCode();
+                ConnectedPlayer p = new ConnectedPlayer();
+                p.id = client.clientId;
+                p.name = name;
+                p.color = PALETTE[0];
+                p.isHost = true;
+                p.ready = true;
+                p.client = client;
+
+                GameRoom room = new GameRoom();
+                room.code = code;
+                room.hostId = client.clientId;
+                room.mode = mode;
+                room.players.put(client.clientId, p);
+                rooms.put(code, room);
+                client.activeRoomCode = code;
+
+                JSONObject joined = new JSONObject();
+                joined.put("type", "room:joined");
+                joined.put("code", code);
+                joined.put("clientId", client.clientId);
+                joined.put("hostId", room.hostId);
+                joined.put("players", serializePlayers(room));
+                client.sendJson(joined);
+                return;
+            }
+
+            if ("room:join".equals(type)) {
+                String code = msg.optString("code", "").trim().toUpperCase(Locale.US);
+                String name = clampStr(msg.optString("name", "Sailor"), 18);
+                GameRoom room = rooms.get(code);
+                if (room == null) {
+                    sendError(client, "Room not found. Check the 4-letter code.");
+                    return;
+                }
+                if (room.players.size() >= 10) {
+                    sendError(client, "Ship is full (10/10 passengers).");
+                    return;
+                }
+                if ("playing".equals(room.status)) {
+                    sendError(client, "This voyage has already departed.");
+                    return;
+                }
+                ConnectedPlayer p = new ConnectedPlayer();
+                p.id = client.clientId;
+                p.name = name;
+                p.color = pickAvailableColor(room);
+                p.isHost = false;
+                p.ready = true;
+                p.client = client;
+                room.players.put(client.clientId, p);
+                client.activeRoomCode = code;
+
+                JSONArray playersArr = serializePlayers(room);
+                JSONObject joined = new JSONObject();
+                joined.put("type", "room:joined");
+                joined.put("code", code);
+                joined.put("clientId", client.clientId);
+                joined.put("hostId", room.hostId);
+                joined.put("players", playersArr);
+                client.sendJson(joined);
+
+                JSONObject broadcast = new JSONObject();
+                broadcast.put("type", "room:players");
+                broadcast.put("hostId", room.hostId);
+                broadcast.put("players", playersArr);
+                broadcastRoom(room, broadcast, client.clientId);
+                return;
+            }
+
+            if (client.activeRoomCode == null) return;
+            GameRoom room = rooms.get(client.activeRoomCode);
+            if (room == null) return;
+
+            if ("room:chat".equals(type)) {
+                ConnectedPlayer sender = room.players.get(client.clientId);
+                if (sender == null) return;
+                String text = clampStr(msg.optString("text", "").trim(), 200);
+                if (text.isEmpty()) return;
+
+                JSONObject mObj = new JSONObject();
+                mObj.put("id", System.currentTimeMillis() + "_" + random.nextInt(9999));
+                mObj.put("senderId", sender.id);
+                mObj.put("senderName", sender.name);
+                mObj.put("senderColor", sender.color);
+                mObj.put("text", text);
+                mObj.put("timestamp", System.currentTimeMillis());
+
+                JSONObject out = new JSONObject();
+                out.put("type", "room:chat");
+                out.put("message", mObj);
+                broadcastRoom(room, out, null);
+                return;
+            }
+
+            if ("match:start".equals(type) && room.hostId.equals(client.clientId)) {
+                room.status = "playing";
+                JSONObject out = new JSONObject();
+                out.put("type", "match:started");
+                out.put("assignments", msg.opt("assignments"));
+                out.put("seed", msg.optLong("seed", System.currentTimeMillis()));
+                broadcastRoom(room, out, null);
+                return;
+            }
+
+            if ("player:move".equals(type)) {
+                ConnectedPlayer p = room.players.get(client.clientId);
+                if (p == null) return;
+                p.x = msg.optDouble("x", 0);
+                p.y = msg.optDouble("y", 0);
+                p.z = msg.optDouble("z", 0);
+                p.yaw = msg.optDouble("yaw", 0);
+                p.disguisedAsId = msg.isNull("disguisedAsId") ? null : msg.optString("disguisedAsId", null);
+
+                JSONObject out = new JSONObject();
+                out.put("type", "player:moved");
+                out.put("id", client.clientId);
+                out.put("x", p.x);
+                out.put("y", p.y);
+                out.put("z", p.z);
+                out.put("yaw", p.yaw);
+                out.put("speed", msg.optDouble("speed", 0));
+                out.put("disguisedAsId", p.disguisedAsId != null ? p.disguisedAsId : JSONObject.NULL);
+                broadcastRoom(room, out, client.clientId);
+                return;
+            }
+
+            if ("game:kill".equals(type) || "game:report".equals(type) || "game:emergency".equals(type)
+                || "game:vote".equals(type) || "game:task".equals(type) || "game:sabotage".equals(type)
+                || "game:shield".equals(type) || "game:meeting_end".equals(type)) {
+                msg.put("senderId", client.clientId);
+                broadcastRoom(room, msg, null);
+                return;
+            }
+
+            if ("rtc:offer".equals(type) || "rtc:answer".equals(type) || "rtc:ice".equals(type)) {
+                String targetId = msg.optString("targetId", "");
+                ConnectedPlayer target = room.players.get(targetId);
+                if (target != null && target.client != null) {
+                    msg.put("fromId", client.clientId);
+                    target.client.sendJson(msg);
+                }
+                return;
+            }
+
+            if ("rtc:mic_state".equals(type)) {
+                ConnectedPlayer sender = room.players.get(client.clientId);
+                if (sender != null) {
+                    sender.micEnabled = msg.optBoolean("micEnabled", false);
+                    JSONObject out = new JSONObject();
+                    out.put("type", "rtc:mic_state");
+                    out.put("id", client.clientId);
+                    out.put("micEnabled", sender.micEnabled);
+                    broadcastRoom(room, out, null);
+                }
+                return;
+            }
+
+            if ("rtc:speaking".equals(type)) {
+                JSONObject out = new JSONObject();
+                out.put("type", "rtc:speaking");
+                out.put("id", client.clientId);
+                out.put("speaking", msg.optBoolean("speaking", false));
+                broadcastRoom(room, out, client.clientId);
+                return;
+            }
+
+            if ("room:leave".equals(type)) {
+                leaveRoom(room, client.clientId);
+                client.activeRoomCode = null;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void leaveRoom(GameRoom room, String playerId) {
+        room.players.remove(playerId);
+        if (room.players.isEmpty()) {
+            rooms.remove(room.code);
+            return;
+        }
+        if (room.hostId.equals(playerId)) {
+            ConnectedPlayer nextHost = room.players.values().iterator().next();
+            nextHost.isHost = true;
+            room.hostId = nextHost.id;
+        }
+        JSONObject out = new JSONObject();
+        try {
+            out.put("type", "room:players");
+            out.put("hostId", room.hostId);
+            out.put("players", serializePlayers(room));
+            broadcastRoom(room, out, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendError(WsClient client, String message) {
+        try {
+            JSONObject err = new JSONObject();
+            err.put("type", "room:error");
+            err.put("message", message);
+            client.sendJson(err);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void broadcastRoom(GameRoom room, JSONObject payload, String excludeId) {
+        for (ConnectedPlayer p : room.players.values()) {
+            if (excludeId != null && excludeId.equals(p.id)) continue;
+            if (p.client != null) p.client.sendJson(payload);
+        }
+    }
+
+    private JSONArray serializePlayers(GameRoom room) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (ConnectedPlayer p : room.players.values()) {
+                JSONObject o = new JSONObject();
+                o.put("id", p.id);
+                o.put("name", p.name);
+                o.put("color", p.color);
+                o.put("isHost", p.isHost);
+                o.put("ready", p.ready);
+                o.put("micEnabled", p.micEnabled);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        return arr;
+    }
+
+    private String pickAvailableColor(GameRoom room) {
+        for (String c : PALETTE) {
+            boolean used = false;
+            for (ConnectedPlayer p : room.players.values()) {
+                if (c.equals(p.color)) {
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) return c;
+        }
+        return PALETTE[room.players.size() % PALETTE.length];
+    }
+
+    private String generateRoomCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        StringBuilder sb = new StringBuilder(4);
+        for (int i = 0; i < 4; i++) {
+            sb.append(chars.charAt(random.nextInt(chars.length())));
+        }
+        String code = sb.toString();
+        return rooms.containsKey(code) ? generateRoomCode() : code;
+    }
+
+    private String clampStr(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    private List<String> detectLanIps() {
+        List<String> ips = new ArrayList<>();
+        try {
+            Enumeration<NetworkInterface> nets = NetworkInterface.getNetworkInterfaces();
+            for (NetworkInterface ni : Collections.list(nets)) {
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String host = addr.getHostAddress();
+                        if (host != null && !ips.contains(host)) {
+                            // Prefer 192.168.43.x (Android Hotspot default) first
+                            if (host.startsWith("192.168.43.") || host.startsWith("192.168.")) {
+                                ips.add(0, host);
+                            } else {
+                                ips.add(host);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return ips;
+    }
+}
