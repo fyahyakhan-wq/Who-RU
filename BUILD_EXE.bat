@@ -31,7 +31,7 @@ if %errorlevel% neq 0 goto :fail
 
 echo [5/5] Creating Windows .exe...
 set CSC_IDENTITY_AUTO_DISCOVERY=false
-call npx electron-builder --win
+call npx electron-builder --win --publish never
 if %errorlevel% neq 0 goto :fail
 
 echo.
