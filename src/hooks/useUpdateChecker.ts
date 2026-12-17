@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { APP_BUILD, APP_VERSION, DEFAULT_UPDATE_FEED_URL } from '../version';
+import {
+  APP_BUILD,
+  APP_VERSION,
+  DEFAULT_UPDATE_FEED_URL,
+  GITHUB_DOWNLOADS_URL,
+  LOCAL_VERSION_URL,
+} from '../version';
 
 const UPDATE_URL_KEY = 'whoru_farfx_update_feed_v1';
 
@@ -14,6 +20,15 @@ export interface RemoteVersionInfo {
 
 export type UpdateStatus = 'idle' | 'checking' | 'up_to_date' | 'available' | 'error' | 'offline';
 
+export function isPackagedDesktopOrMobileApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator?.userAgent || '';
+  const isElectron = /Electron/i.test(ua);
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const isCapacitor = Boolean(cap?.isNativePlatform?.());
+  return isElectron || isCapacitor;
+}
+
 function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
   const pb = b.replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
@@ -25,6 +40,21 @@ function compareSemver(a: string, b: string): number {
     if (da < db) return -1;
   }
   return 0;
+}
+
+async function fetchManifest(url: string): Promise<RemoteVersionInfo | null> {
+  const sep = url.includes('?') ? '&' : '?';
+  const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) return null;
+  const data = (await res.json()) as Partial<RemoteVersionInfo>;
+  return {
+    version: String(data.version || APP_VERSION),
+    build: Number(data.build || 0),
+    releasedAt: data.releasedAt,
+    notesEn: data.notesEn,
+    notesUr: data.notesUr,
+    downloadUrl: data.downloadUrl || GITHUB_DOWNLOADS_URL,
+  };
 }
 
 export function useUpdateChecker() {
@@ -67,8 +97,10 @@ export function useUpdateChecker() {
       }
 
       setStatus('checking');
-      const targetBase = (customUrl !== undefined ? customUrl : feedUrl).trim() || DEFAULT_UPDATE_FEED_URL;
-      const cacheBust = `${targetBase}${targetBase.includes('?') ? '&' : '?'}t=${Date.now()}`;
+      const custom = (customUrl !== undefined ? customUrl : feedUrl).trim();
+      const candidates = custom
+        ? [custom]
+        : [DEFAULT_UPDATE_FEED_URL, LOCAL_VERSION_URL];
 
       let foundWaitingSw = swWaiting;
 
@@ -83,37 +115,42 @@ export function useUpdateChecker() {
           }
         }
 
-        const res = await fetch(cacheBust, { cache: 'no-store' });
-        if (!res.ok) throw new Error('Update manifest fetch failed');
-        const data = (await res.json()) as Partial<RemoteVersionInfo>;
+        let best: RemoteVersionInfo | null = null;
+        for (const candidate of candidates) {
+          try {
+            const manifest = await fetchManifest(candidate);
+            if (!manifest) continue;
+            if (
+              !best ||
+              manifest.build > best.build ||
+              compareSemver(manifest.version, best.version) > 0
+            ) {
+              best = manifest;
+            }
+          } catch {
+            // try next feed candidate
+          }
+        }
 
-        const remoteBuild = Number(data.build || 0);
-        const remoteVer = String(data.version || APP_VERSION);
+        if (!best) {
+          throw new Error('Could not reach update manifest');
+        }
+
         const isNewer =
-          remoteBuild > APP_BUILD || compareSemver(remoteVer, APP_VERSION) > 0;
+          best.build > APP_BUILD || compareSemver(best.version, APP_VERSION) > 0;
 
         setLastCheckedAt(Date.now());
+        setRemoteInfo({
+          ...best,
+          build: best.build || (isNewer ? APP_BUILD + 1 : APP_BUILD),
+          downloadUrl: best.downloadUrl || GITHUB_DOWNLOADS_URL,
+        });
+
         if (isNewer || foundWaitingSw) {
-          setRemoteInfo({
-            version: remoteVer,
-            build: remoteBuild || APP_BUILD + 1,
-            releasedAt: data.releasedAt,
-            notesEn: data.notesEn,
-            notesUr: data.notesUr,
-            downloadUrl: data.downloadUrl,
-          });
           setStatus('available');
           return true;
         }
 
-        setRemoteInfo({
-          version: remoteVer,
-          build: remoteBuild || APP_BUILD,
-          releasedAt: data.releasedAt,
-          notesEn: data.notesEn,
-          notesUr: data.notesUr,
-          downloadUrl: data.downloadUrl,
-        });
         setStatus('up_to_date');
         return false;
       } catch {
@@ -129,7 +166,7 @@ export function useUpdateChecker() {
     [feedUrl, swWaiting],
   );
 
-  // Watch Service Worker waiting updates + automatically re-check the instant internet connects!
+  // Watch Service Worker waiting updates + automatically re-check when internet connects
   useEffect(() => {
     let active = true;
 
@@ -196,8 +233,18 @@ export function useUpdateChecker() {
   }, [checkForUpdates, swWaiting]);
 
   const applyUpdate = useCallback(async () => {
-    if (remoteInfo?.downloadUrl && /^https?:\/\//i.test(remoteInfo.downloadUrl)) {
-      window.location.href = remoteInfo.downloadUrl;
+    const isRemoteNewer =
+      remoteInfo &&
+      (remoteInfo.build > APP_BUILD || compareSemver(remoteInfo.version, APP_VERSION) > 0);
+
+    if ((isPackagedDesktopOrMobileApp() || isRemoteNewer) && remoteInfo?.downloadUrl && /^https?:\/\//i.test(remoteInfo.downloadUrl)) {
+      const a = document.createElement('a');
+      a.href = remoteInfo.downloadUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       return;
     }
 
@@ -232,6 +279,7 @@ export function useUpdateChecker() {
     currentVersion: APP_VERSION,
     currentBuild: APP_BUILD,
     isOnline,
+    isPackagedApp: isPackagedDesktopOrMobileApp(),
     feedUrl,
     setFeedUrl,
     status,

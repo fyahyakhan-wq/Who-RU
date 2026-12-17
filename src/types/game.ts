@@ -4,6 +4,7 @@ export type ScreenPhase =
   | 'splash'
   | 'menu'
   | 'singleplayer_setup'
+  | 'wardrobe'
   | 'multiplayer_hub'
   | 'lobby'
   | 'options'
@@ -15,6 +16,24 @@ export type ScreenPhase =
   | 'quit';
 
 export type Team = 'crewmate' | 'imposter';
+
+export type MapId = 'sovereign' | 'submersible' | 'galleon';
+
+export type HatId =
+  | 'none'
+  | 'beanie'
+  | 'captain_cap'
+  | 'chef_hat'
+  | 'pirate_hat'
+  | 'diving_helm'
+  | 'crown';
+
+export type VisorId =
+  | 'standard'
+  | 'eyepatch'
+  | 'gold_shades'
+  | 'night_goggles'
+  | 'monocle';
 
 export type RoleId =
   | 'captain'
@@ -94,6 +113,8 @@ export interface PlayerState {
   name: string;
   color: string;
   colorName: string;
+  hatId?: HatId;
+  visorId?: VisorId;
   isBot: boolean;
   isLocal: boolean;
   role: RoleId;
@@ -139,9 +160,11 @@ export interface ChatMessage {
 
 export interface MatchConfig {
   mode: 'singleplayer' | 'multiplayer';
+  mapId: MapId;
   totalPlayers: number;
   imposterCount: number;
   botDifficulty: 'casual' | 'smart' | 'ruthless';
+  rolePreference?: 'random' | 'crewmate' | 'imposter';
   roomCode?: string;
 }
 
@@ -152,12 +175,15 @@ export interface PublicRoomSummary {
   maxPlayers: number;
   status: 'lobby' | 'playing';
   mode: 'lan' | 'online';
+  mapId?: MapId;
 }
 
 export interface LobbyPlayer {
   id: string;
   name: string;
   color: string;
+  hatId?: HatId;
+  visorId?: VisorId;
   isHost: boolean;
   ready: boolean;
   micEnabled?: boolean;
@@ -178,11 +204,22 @@ export interface MeetingState {
   resultMessageUr?: string;
 }
 
+export interface MatchXpReward {
+  totalEarned: number;
+  oldXp: number;
+  newXp: number;
+  oldLevel: number;
+  newLevel: number;
+  breakdown: Array<{ labelEn: string; labelUr: string; amount: number }>;
+  newlyUnlockedNames: string[];
+}
+
 export interface GameOverSummary {
   winner: Team;
   reasonEn: string;
   reasonUr: string;
   players: PlayerState[];
+  xpReward?: MatchXpReward;
 }
 
 export const PLAYER_PALETTE: Array<{ hex: string; name: string }> = [

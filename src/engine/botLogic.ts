@@ -1,5 +1,5 @@
-import type { DeadBody, PlayerState, RoleId, ShipTask } from '../types/game';
-import { BOT_WAYPOINTS, getRoomAt } from './shipLayout';
+import type { DeadBody, MapId, PlayerState, RoleId, ShipTask } from '../types/game';
+import { getMapDefinition, getRoomAt } from './shipLayout';
 
 export interface BotBrainState {
   targetWpId: string;
@@ -15,19 +15,59 @@ export function assignRoles(
   playerIds: string[],
   imposterCount: number,
   seedRandom?: () => number,
+  localPreference: 'random' | 'crewmate' | 'imposter' = 'random',
 ): Record<string, { role: RoleId; team: 'crewmate' | 'imposter' }> {
   const rand = seedRandom || Math.random;
-  const shuffled = [...playerIds].sort(() => rand() - 0.5);
   const impCount = Math.min(Math.max(1, imposterCount), Math.max(1, Math.floor(playerIds.length / 3)));
   const result: Record<string, { role: RoleId; team: 'crewmate' | 'imposter' }> = {};
 
+  if (localPreference !== 'random' && playerIds.length > 0) {
+    const localId = playerIds[0];
+    const others = [...playerIds.slice(1)].sort(() => rand() - 0.5);
+
+    if (localPreference === 'imposter') {
+      const impIds = [localId, ...others.slice(0, Math.max(0, impCount - 1))];
+      const crewIds = others.slice(Math.max(0, impCount - 1));
+      impIds.forEach((id, idx) => {
+        const pickRole =
+          idx === 0
+            ? IMPOSTER_ROLES[Math.floor(rand() * IMPOSTER_ROLES.length)]
+            : IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length];
+        result[id] = { role: pickRole, team: 'imposter' };
+      });
+      crewIds.forEach((id, idx) => {
+        const role = idx < CREW_ROLES.length ? CREW_ROLES[idx] : 'navigator';
+        result[id] = { role, team: 'crewmate' };
+      });
+      return result;
+    }
+
+    if (localPreference === 'crewmate') {
+      const impIds = others.slice(0, impCount);
+      const crewIds = [localId, ...others.slice(impCount)];
+      impIds.forEach((id, idx) => {
+        result[id] = { role: IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length], team: 'imposter' };
+      });
+      crewIds.forEach((id, idx) => {
+        const role =
+          idx === 0
+            ? CREW_ROLES[Math.floor(rand() * CREW_ROLES.length)]
+            : idx < CREW_ROLES.length
+              ? CREW_ROLES[idx]
+              : 'navigator';
+        result[id] = { role, team: 'crewmate' };
+      });
+      return result;
+    }
+  }
+
+  const shuffled = [...playerIds].sort(() => rand() - 0.5);
   shuffled.forEach((id, idx) => {
     if (idx < impCount) {
       const role = IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length];
       result[id] = { role, team: 'imposter' };
     } else {
       const crewIdx = idx - impCount;
-      // Ensure Captain & Medic & Engineer appear early in crew
       const role = crewIdx < CREW_ROLES.length ? CREW_ROLES[crewIdx] : 'navigator';
       result[id] = { role, team: 'crewmate' };
     }
@@ -36,11 +76,15 @@ export function assignRoles(
   return result;
 }
 
-export function createInitialBotBrains(players: PlayerState[]): Map<string, BotBrainState> {
+export function createInitialBotBrains(
+  players: PlayerState[],
+  mapId: MapId = 'sovereign',
+): Map<string, BotBrainState> {
+  const waypoints = getMapDefinition(mapId).waypoints;
   const brains = new Map<string, BotBrainState>();
   players.forEach((p, idx) => {
     if (p.isBot) {
-      const startWp = BOT_WAYPOINTS[idx % BOT_WAYPOINTS.length];
+      const startWp = waypoints[idx % waypoints.length];
       brains.set(p.id, {
         targetWpId: startWp.id,
         prevWpId: startWp.id,
@@ -67,11 +111,13 @@ export function stepBots(
   brains: Map<string, BotBrainState>,
   difficulty: 'casual' | 'smart' | 'ruthless',
   canAct: boolean,
+  mapId: MapId = 'sovereign',
 ): BotActionEvent[] {
   const events: BotActionEvent[] = [];
   if (!canAct) return events;
 
-  const wpMap = new Map(BOT_WAYPOINTS.map((w) => [w.id, w]));
+  const waypoints = getMapDefinition(mapId).waypoints;
+  const wpMap = new Map(waypoints.map((w) => [w.id, w]));
   const speedBase = difficulty === 'ruthless' ? 4.3 : difficulty === 'smart' ? 3.8 : 3.3;
 
   for (const bot of players) {
@@ -83,7 +129,6 @@ export function stepBots(
     const brain = brains.get(bot.id);
     if (!brain) continue;
 
-    // 1. Check nearby dead bodies to report (Crewmates always report; Imposters rarely self-report)
     if (bot.team === 'crewmate') {
       const seenBody = bodies.find((b) => !b.reported && Math.hypot(b.x - bot.x, b.z - bot.z) < 4.5);
       if (seenBody && Math.random() < 0.08) {
@@ -92,7 +137,6 @@ export function stepBots(
       }
     }
 
-    // 2. Imposter Kill Logic
     if (bot.team === 'imposter' && bot.killCooldown <= 0) {
       const killRange = difficulty === 'ruthless' ? 2.5 : 2.1;
       const victim = players.find(
@@ -103,7 +147,6 @@ export function stepBots(
           Math.hypot(p.x - bot.x, p.z - bot.z) < killRange,
       );
       if (victim) {
-        // Count witnesses nearby
         const witnesses = players.filter(
           (w) =>
             w.alive &&
@@ -120,7 +163,6 @@ export function stepBots(
       }
     }
 
-    // 3. Movement along Ship Waypoints
     if (brain.pauseTimer > 0) {
       brain.pauseTimer -= dt;
       bot.speed = 0;
@@ -146,7 +188,6 @@ export function stepBots(
 
     if (dist < 0.45) {
       bot.speed = 0;
-      // Pick next connected waypoint (prefer avoiding immediate backtrack)
       const candidates = wp.neighbors.filter((n) => n !== brain.prevWpId);
       const pool = candidates.length > 0 ? candidates : wp.neighbors;
       const nextId = pool[Math.floor(Math.random() * pool.length)];
@@ -170,8 +211,9 @@ export function generateBotMeetingChat(
   players: PlayerState[],
   bodies: DeadBody[],
   lang: 'en' | 'ur',
+  mapId: MapId = 'sovereign',
 ): string {
-  const room = getRoomAt(bot.x, bot.z);
+  const room = getRoomAt(bot.x, bot.z, mapId);
   const roomName = lang === 'ur' ? room?.nameUr || 'Saloon' : room?.nameEn || 'Saloon';
   const latestBody = bodies[bodies.length - 1];
 
@@ -196,7 +238,7 @@ export function generateBotMeetingChat(
   }
 
   if (latestBody && Math.random() < 0.55) {
-    const bodyRoom = getRoomAt(latestBody.x, latestBody.z);
+    const bodyRoom = getRoomAt(latestBody.x, latestBody.z, mapId);
     const bRoomName = lang === 'ur' ? bodyRoom?.nameUr || 'Jahaz' : bodyRoom?.nameEn || 'the deck';
     if (lang === 'ur') {
       return `${latestBody.playerName} ki laash ${bRoomName} mein mili! Main ${roomName} mein tha.`;

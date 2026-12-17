@@ -4,7 +4,9 @@ import type {
   DeadBody,
   GameOverSummary,
   GameSettings,
+  HatId,
   LobbyPlayer,
+  MapId,
   MatchConfig,
   MeetingState,
   PlayerState,
@@ -14,10 +16,18 @@ import type {
   SabotageType,
   ScreenPhase,
   ShipTask,
+  VisorId,
 } from './types/game';
 import { PLAYER_PALETTE, ROLES } from './types/game';
-import { DEFAULT_TASKS, SALOON_SPAWNS, SHIP_VENTS, getRoomAt } from './engine/shipLayout';
+import { getMapDefinition, getRoomAt } from './engine/shipLayout';
 import { assignRoles, createInitialBotBrains, generateBotMeetingChat, stepBots, type BotBrainState } from './engine/botLogic';
+import {
+  SKIN_COLOR_OPTIONS,
+  awardMatchXp,
+  loadPlayerProfile,
+  savePlayerProfile,
+  type PlayerProfile,
+} from './engine/progression';
 import { soundEngine } from './engine/audio';
 import { ShipViewport, type NearbyPrompt, type ViewportMode } from './components/ShipViewport';
 import { SplashAndMenu } from './components/SplashAndMenu';
@@ -75,9 +85,16 @@ function loadSettings(): GameSettings {
   }
 }
 
+const BOT_HATS: HatId[] = ['none', 'beanie', 'captain_cap', 'chef_hat', 'pirate_hat', 'beanie', 'captain_cap', 'none', 'chef_hat', 'pirate_hat'];
+const BOT_VISORS: VisorId[] = ['standard', 'standard', 'eyepatch', 'gold_shades', 'standard', 'night_goggles', 'standard', 'monocle', 'standard', 'eyepatch'];
+
 export default function App() {
   const [phase, setPhase] = useState<ScreenPhase>('splash');
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const [profile, setProfile] = useState<PlayerProfile>(loadPlayerProfile);
+  const profileRef = useRef<PlayerProfile>(profile);
+  const [selectedMapId, setSelectedMapId] = useState<MapId>('sovereign');
+  const activeMapIdRef = useRef<MapId>('sovereign');
 
   // Sync audio engine & localStorage whenever settings update
   useEffect(() => {
@@ -89,8 +106,20 @@ export default function App() {
     }
   }, [settings]);
 
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const updateProfile = useCallback((patch: Partial<PlayerProfile>) => {
+    setProfile((prev) => {
+      const next = { ...prev, ...patch };
+      savePlayerProfile(next);
+      return next;
+    });
   }, []);
 
   // Live Match Mutable Refs (prevent tearing down WebGL on 60fps updates)
@@ -100,6 +129,8 @@ export default function App() {
   const sabotageRef = useRef<SabotageState>({ active: 'none', timer: 0, cooldown: 0, fixPoints: [] });
   const botBrainsRef = useRef<Map<string, BotBrainState>>(new Map());
   const matchElapsedRef = useRef(0);
+  const localKillsRef = useRef(0);
+  const matchEndedRef = useRef(false);
   const botDifficultyRef = useRef<'casual' | 'smart' | 'ruthless'>('smart');
   const isMultiplayerRef = useRef(false);
   const triggerKnifeSwingRef = useRef<(() => void) | null>(null);
@@ -281,12 +312,15 @@ export default function App() {
             name: string;
             color: string;
             colorName: string;
+            hatId?: HatId;
+            visorId?: VisorId;
             isBot: boolean;
             role: RoleId;
             team: 'crewmate' | 'imposter';
             seatIndex: number;
           }>;
-          bootMatchFromAssignments(assignments, true);
+          const mapId = (msg.mapId as MapId) || 'sovereign';
+          bootMatchFromAssignments(assignments, true, mapId);
         } else if (type === 'player:moved') {
           const pid = String(msg.id);
           const p = playersRef.current.find((pl) => pl.id === pid);
@@ -400,24 +434,33 @@ export default function App() {
         name: string;
         color: string;
         colorName: string;
+        hatId?: HatId;
+        visorId?: VisorId;
         isBot: boolean;
         role: RoleId;
         team: 'crewmate' | 'imposter';
         seatIndex: number;
       }>,
       isMulti: boolean,
+      mapId: MapId = activeMapIdRef.current,
     ) => {
       isMultiplayerRef.current = isMulti;
+      activeMapIdRef.current = mapId;
+      setSelectedMapId(mapId);
+
+      const mapDef = getMapDefinition(mapId);
       const myId = isMulti ? wsClientIdRef.current : 'local_0';
       setLocalPlayerId(myId);
 
       const players: PlayerState[] = assignments.map((a) => {
-        const spawn = SALOON_SPAWNS[a.seatIndex % SALOON_SPAWNS.length];
+        const spawn = mapDef.saloonSpawns[a.seatIndex % mapDef.saloonSpawns.length];
         return {
           id: a.id,
           name: a.name,
           color: a.color,
           colorName: a.colorName,
+          hatId: a.hatId || 'none',
+          visorId: a.visorId || 'standard',
           isBot: a.isBot,
           isLocal: a.id === myId,
           role: a.role,
@@ -441,10 +484,12 @@ export default function App() {
 
       playersRef.current = players;
       bodiesRef.current = [];
-      tasksRef.current = DEFAULT_TASKS.map((tk) => ({ ...tk, completed: false }));
+      tasksRef.current = mapDef.tasks.map((tk) => ({ ...tk, completed: false }));
       sabotageRef.current = { active: 'none', timer: 0, cooldown: 8, fixPoints: [] };
-      botBrainsRef.current = createInitialBotBrains(players);
+      botBrainsRef.current = createInitialBotBrains(players, mapId);
       matchElapsedRef.current = 0;
+      localKillsRef.current = 0;
+      matchEndedRef.current = false;
 
       const imposter = players.find((p) => p.team === 'imposter') || players[4];
       setCinematicKillerSeat(imposter.seatIndex);
@@ -463,26 +508,48 @@ export default function App() {
       const total = Math.max(6, Math.min(10, config.totalPlayers));
       const ids = ['local_0'];
       for (let i = 1; i < total; i++) ids.push(`bot_${i}`);
-      const roleMap = assignRoles(ids, config.imposterCount);
+      const roleMap = assignRoles(
+        ids,
+        config.imposterCount,
+        undefined,
+        config.rolePreference || 'random',
+      );
+
+      const usedColors = new Set<string>([profile.skinColor.toLowerCase()]);
+      const botPalette = PLAYER_PALETTE.filter(
+        (c) => c.hex.toLowerCase() !== profile.skinColor.toLowerCase(),
+      );
+      const localSkinInfo = SKIN_COLOR_OPTIONS.find(
+        (c) => c.hex.toLowerCase() === profile.skinColor.toLowerCase(),
+      );
 
       const assignments = ids.map((id, idx) => {
-        const pal = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+        const isLocal = id === 'local_0';
+        const pal = isLocal
+          ? {
+              hex: profile.skinColor,
+              name: localSkinInfo?.nameEn || 'Custom',
+            }
+          : botPalette[(idx - 1) % botPalette.length] || PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+        if (!isLocal) usedColors.add(pal.hex.toLowerCase());
         const r = roleMap[id];
         return {
           id,
-          name: id === 'local_0' ? settings.playerName || 'Captain' : BOT_NAMES[idx % BOT_NAMES.length],
+          name: isLocal ? settings.playerName || 'Captain' : BOT_NAMES[idx % BOT_NAMES.length],
           color: pal.hex,
           colorName: pal.name,
-          isBot: id !== 'local_0',
+          hatId: isLocal ? profile.hatId : BOT_HATS[idx % BOT_HATS.length],
+          visorId: isLocal ? profile.visorId : BOT_VISORS[idx % BOT_VISORS.length],
+          isBot: !isLocal,
           role: r.role,
           team: r.team,
           seatIndex: idx,
         };
       });
 
-      bootMatchFromAssignments(assignments, false);
+      bootMatchFromAssignments(assignments, false, config.mapId || selectedMapId);
     },
-    [settings.playerName, bootMatchFromAssignments],
+    [settings.playerName, profile, selectedMapId, bootMatchFromAssignments],
   );
 
   const handleCreateRoom = useCallback(
@@ -502,13 +569,16 @@ export default function App() {
         safeSendWs({
           type: 'room:create',
           name: settings.playerName || 'Sailor',
+          color: profile.skinColor,
+          hatId: profile.hatId,
+          visorId: profile.visorId,
           mode,
         });
       } catch {
         setLobbyError('Could not connect to game server.');
       }
     },
-    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName],
+    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName, profile.skinColor, profile.hatId, profile.visorId],
   );
 
   const handleJoinRoom = useCallback(
@@ -524,12 +594,15 @@ export default function App() {
           type: 'room:join',
           code,
           name: settings.playerName || 'Sailor',
+          color: profile.skinColor,
+          hatId: profile.hatId,
+          visorId: profile.visorId,
         });
       } catch {
         setLobbyError('Could not connect to game server.');
       }
     },
-    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName],
+    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName, profile.skinColor, profile.hatId, profile.visorId],
   );
 
   const handleLeaveRoom = useCallback(() => {
@@ -559,6 +632,8 @@ export default function App() {
         name: lp ? lp.name : BOT_NAMES[idx % BOT_NAMES.length],
         color: lp ? lp.color : pal.hex,
         colorName: pal.name,
+        hatId: lp ? (lp.hatId || 'none') : BOT_HATS[idx % BOT_HATS.length],
+        visorId: lp ? (lp.visorId || 'standard') : BOT_VISORS[idx % BOT_VISORS.length],
         isBot: !lp,
         role: r.role,
         team: r.team,
@@ -569,9 +644,10 @@ export default function App() {
     safeSendWs({
       type: 'match:start',
       assignments,
+      mapId: selectedMapId,
       seed: Date.now(),
     });
-  }, [lobbyPlayers, safeSendWs]);
+  }, [lobbyPlayers, selectedMapId, safeSendWs]);
 
   // Transition from Intro Cinematic -> Role Reveal -> Playing
   const handleIntroComplete = useCallback(() => {
@@ -581,39 +657,56 @@ export default function App() {
     }, 3400);
   }, []);
 
+  const finalizeGameOver = useCallback(
+    (summary: Omit<GameOverSummary, 'xpReward'>) => {
+      if (matchEndedRef.current) return;
+      matchEndedRef.current = true;
+      const local = playersRef.current.find((p) => p.id === localPlayerId);
+      const { updatedProfile, reward } = awardMatchXp(profileRef.current, {
+        won: local ? local.team === summary.winner : false,
+        aliveAtEnd: Boolean(local?.alive),
+        tasksCompleted: local?.tasksCompleted || 0,
+        killsEarned: localKillsRef.current,
+        isMultiplayer: isMultiplayerRef.current,
+      });
+      setProfile(updatedProfile);
+      setGameOver({ ...summary, xpReward: reward });
+      setPhase('gameover');
+    },
+    [localPlayerId],
+  );
+
   const checkVictory = useCallback(() => {
     const players = playersRef.current;
     const aliveCrew = players.filter((p) => p.alive && p.team === 'crewmate').length;
     const aliveImp = players.filter((p) => p.alive && p.team === 'imposter').length;
     const allTasksDone =
       tasksRef.current.length > 0 && tasksRef.current.every((tk) => tk.completed);
+    const mapNameEn = getMapDefinition(activeMapIdRef.current).nameEn;
 
     if (aliveImp === 0) {
-      setGameOver({
+      finalizeGameOver({
         winner: 'crewmate',
         reasonEn: 'All Imposters were exposed and tossed overboard!',
         reasonUr: 'Sare Imposters pakre gaye aur jahaz mehfooz ho gaya!',
         players: [...players],
       });
-      setPhase('gameover');
     } else if (allTasksDone) {
-      setGameOver({
+      finalizeGameOver({
         winner: 'crewmate',
-        reasonEn: 'All ship systems calibrated — the S.S. Sovereign reached safe harbor!',
+        reasonEn: `All vessel systems calibrated — the ${mapNameEn} reached safe harbor!`,
         reasonUr: 'Jahaz ke sare kaam mukammal ho gaye — Crewmates jeet gaye!',
         players: [...players],
       });
-      setPhase('gameover');
     } else if (aliveImp >= aliveCrew) {
-      setGameOver({
+      finalizeGameOver({
         winner: 'imposter',
-        reasonEn: 'Imposters now control the deck of the S.S. Sovereign.',
+        reasonEn: `Imposters now control the deck of the ${mapNameEn}.`,
         reasonUr: 'Imposters ne samandari jahaz par qabza kar liya hai!',
         players: [...players],
       });
-      setPhase('gameover');
     }
-  }, []);
+  }, [finalizeGameOver]);
 
   const applyKill = useCallback(
     (killerId: string, targetId: string, broadcast = true) => {
@@ -622,7 +715,7 @@ export default function App() {
       if (!killer || !target || !target.alive || target.shielded) return;
 
       target.alive = false;
-      const room = getRoomAt(target.x, target.z);
+      const room = getRoomAt(target.x, target.z, activeMapIdRef.current);
       bodiesRef.current.push({
         id: `body_${target.id}_${Date.now()}`,
         playerId: target.id,
@@ -637,6 +730,7 @@ export default function App() {
       });
 
       if (killerId === localPlayerId) {
+        localKillsRef.current += 1;
         triggerKnifeSwingRef.current?.();
       }
       if (Math.hypot(target.x - (playersRef.current.find((p) => p.id === localPlayerId)?.x || 0), target.z - (playersRef.current.find((p) => p.id === localPlayerId)?.z || 0)) < 12) {
@@ -655,15 +749,8 @@ export default function App() {
   const applySabotage = useCallback((type: SabotageType, broadcast = true) => {
     if (type === 'none') return;
     soundEngine.playAlarm();
-    const fixPoints =
-      type === 'lights'
-        ? [{ id: 'fix_lights', roomId: 'cargo' as const, x: -16.5, z: -5.8, fixed: false }]
-        : type === 'comms'
-          ? [{ id: 'fix_comms', roomId: 'comms' as const, x: -16.5, z: -19.5, fixed: false }]
-          : [
-              { id: 'fix_eng1', roomId: 'engine' as const, x: -7, z: 24.5, fixed: false },
-              { id: 'fix_eng2', roomId: 'engine' as const, x: 7, z: 24.5, fixed: false },
-            ];
+    const mapDef = getMapDefinition(activeMapIdRef.current);
+    const fixPoints = mapDef.sabotageFixPoints[type].map((fp) => ({ ...fp, fixed: false }));
 
     sabotageRef.current = {
       active: type,
@@ -710,9 +797,10 @@ export default function App() {
         }
       }
 
-      // Reset players back to Saloon perimeter
+      // Reset players back to Saloon / Hub perimeter
+      const mapDef = getMapDefinition(activeMapIdRef.current);
       playersRef.current.forEach((p, idx) => {
-        const sp = SALOON_SPAWNS[idx % SALOON_SPAWNS.length];
+        const sp = mapDef.saloonSpawns[idx % mapDef.saloonSpawns.length];
         p.x = sp.x;
         p.z = sp.z;
         p.yaw = sp.yaw;
@@ -771,6 +859,7 @@ export default function App() {
                 playersRef.current,
                 bodiesRef.current,
                 settings.language,
+                activeMapIdRef.current,
               );
               setMeetingChat((c) => [
                 ...c.slice(-40),
@@ -903,13 +992,13 @@ export default function App() {
       if (sab.active === 'engine' || sab.active === 'hull') {
         sab.timer -= dt;
         if (sab.timer <= 0) {
-          setGameOver({
+          const mapNameEn = getMapDefinition(activeMapIdRef.current).nameEn;
+          finalizeGameOver({
             winner: 'imposter',
-            reasonEn: `Critical ship ${sab.active} sabotage overwhelmed the S.S. Sovereign!`,
+            reasonEn: `Critical vessel ${sab.active} sabotage overwhelmed the ${mapNameEn}!`,
             reasonUr: `Jahaz ka ${sab.active} tabah ho gaya — Imposters jeet gaye!`,
             players: [...playersRef.current],
           });
-          setPhase('gameover');
           return;
         }
       }
@@ -938,6 +1027,7 @@ export default function App() {
         botBrainsRef.current,
         botDifficultyRef.current,
         isHostOrSp,
+        activeMapIdRef.current,
       );
 
       for (const ev of botEvents) {
@@ -962,7 +1052,7 @@ export default function App() {
         setHudTick((v) => v + 1);
       }
     },
-    [localPlayerId, lobbyHostId, applyKill, startMeeting, checkVictory, safeSendWs],
+    [localPlayerId, lobbyHostId, applyKill, startMeeting, checkVictory, finalizeGameOver, safeSendWs],
   );
 
   // Keyboard & HUD Action Handler
@@ -1010,10 +1100,11 @@ export default function App() {
           applyKill(local.id, target.id, true);
         }
       } else if (key === 'V' && local.team === 'imposter') {
-        const currentVent = SHIP_VENTS.find((v) => Math.hypot(v.x - local.x, v.z - local.z) < 2.4);
+        const vents = getMapDefinition(activeMapIdRef.current).vents;
+        const currentVent = vents.find((v) => Math.hypot(v.x - local.x, v.z - local.z) < 2.4);
         if (currentVent) {
           const nextId = currentVent.linksTo[0];
-          const dest = SHIP_VENTS.find((v) => v.id === nextId);
+          const dest = vents.find((v) => v.id === nextId);
           if (dest) {
             soundEngine.playUiClick();
             local.x = dest.x;
@@ -1082,6 +1173,7 @@ export default function App() {
       {/* Dedicated Three.js WebGL Mount */}
       <ShipViewport
         mode={viewportMode}
+        mapId={selectedMapId}
         settings={settings}
         playersRef={playersRef}
         bodiesRef={bodiesRef}
@@ -1103,10 +1195,11 @@ export default function App() {
         mobileMoveRef={mobileMoveRef}
       />
 
-      {/* Splash, Main Menu, Options, Singleplayer, Multiplayer & Quit UI */}
+      {/* Splash, Main Menu, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
       {(phase === 'splash' ||
         phase === 'menu' ||
         phase === 'singleplayer_setup' ||
+        phase === 'wardrobe' ||
         phase === 'multiplayer_hub' ||
         phase === 'lobby' ||
         phase === 'options' ||
@@ -1114,6 +1207,13 @@ export default function App() {
         <SplashAndMenu
           phase={phase}
           settings={settings}
+          profile={profile}
+          selectedMapId={selectedMapId}
+          onSelectMap={(mapId) => {
+            setSelectedMapId(mapId);
+            activeMapIdRef.current = mapId;
+          }}
+          onUpdateProfile={updateProfile}
           onUpdateSettings={updateSettings}
           onNavigate={setPhase}
           onStartSingleplayer={handleStartSingleplayer}
@@ -1144,6 +1244,7 @@ export default function App() {
       {/* First-Person HUD, Intro Cinematic Subtitles, Role Reveal & Game Over */}
       <GameHud
         phase={phase}
+        mapId={selectedMapId}
         language={settings.language}
         players={playersRef.current}
         localPlayer={localPlayer}

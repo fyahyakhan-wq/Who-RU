@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   DeadBody,
   GameSettings,
+  MapId,
   PlayerState,
   SabotageState,
   ShipTask,
@@ -17,9 +18,7 @@ import {
   type CharacterRig,
 } from '../engine/characterBuilder';
 import {
-  BANQUET_SEATS,
-  EMERGENCY_BELL_POS,
-  SHIP_VENTS,
+  getMapDefinition,
   getRoomAt,
   resolvePlayerMovement,
 } from '../engine/shipLayout';
@@ -36,6 +35,7 @@ export interface NearbyPrompt {
 
 export interface ShipViewportProps {
   mode: ViewportMode;
+  mapId: MapId;
   settings: GameSettings;
   playersRef: React.MutableRefObject<PlayerState[]>;
   bodiesRef: React.MutableRefObject<DeadBody[]>;
@@ -56,6 +56,7 @@ export interface ShipViewportProps {
 
 export const ShipViewport: React.FC<ShipViewportProps> = ({
   mode,
+  mapId,
   settings,
   playersRef,
   bodiesRef,
@@ -75,9 +76,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
-  // Store reactive props in refs so WebGLRenderer is never torn down on state changes
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const mapIdRef = useRef<MapId>(mapId);
+  mapIdRef.current = mapId;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const localIdRef = useRef(localPlayerId);
@@ -86,6 +88,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   sonarRef.current = sonarActiveUntil;
   const killerSeatRef = useRef(cinematicKillerSeatIndex);
   killerSeatRef.current = cinematicKillerSeatIndex;
+
+  const rebuildMapWorldRef = useRef<((nextMapId: MapId) => void) | null>(null);
 
   const callbacksRef = useRef({
     onIntroPhaseChange,
@@ -114,10 +118,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   }, [triggerKnifeSwingRef]);
 
   useEffect(() => {
+    rebuildMapWorldRef.current?.(mapId);
+  }, [mapId]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    // Software WebGL Guard
     const isSoftwareGl = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
       if (!gl) return true;
@@ -153,8 +160,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     container.appendChild(canvas);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x050a14);
-    scene.fog = new THREE.FogExp2(0x050a14, 0.011);
 
     const camera = new THREE.PerspectiveCamera(
       settingsRef.current.fov,
@@ -164,12 +169,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     );
     scene.add(camera);
 
-    // Studio Environment Reflection (PMREM)
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Warm/Cool Nautical Lighting Rig
     const hemiLight = new THREE.HemisphereLight(0x8bb8e8, 0x2a1b12, 0.72);
     scene.add(hemiLight);
 
@@ -188,13 +191,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     scene.add(moonKey);
 
     const textures = createShipTextures(renderer.capabilities.getMaxAnisotropy());
-    const shipWorld: ShipWorldHandles = buildShipWorld(
+    let shipWorld: ShipWorldHandles = buildShipWorld(
       scene,
       textures,
       !isSoftwareGl && settingsRef.current.shadows,
+      mapIdRef.current,
     );
 
-    // First-person Viewmodel (Right hand + Optional Gleaming Knife)
     const viewModel = new THREE.Group();
     const vmHand = new THREE.Mesh(
       new THREE.CylinderGeometry(0.045, 0.052, 0.3, 10),
@@ -211,15 +214,30 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     viewModel.visible = false;
     camera.add(viewModel);
 
-    // Character Rigs & Dead Body Meshes Maps
     const charRigs = new Map<string, CharacterRig>();
     const bodyMeshes = new Map<string, THREE.Group>();
 
-    // Cinematic helper light for dramatic knife reveal
+    rebuildMapWorldRef.current = (nextMapId: MapId) => {
+      for (const rig of charRigs.values()) {
+        shipWorld.shipGroup.remove(rig.group);
+      }
+      charRigs.clear();
+      for (const bm of bodyMeshes.values()) {
+        shipWorld.shipGroup.remove(bm);
+      }
+      bodyMeshes.clear();
+      shipWorld.dispose();
+      shipWorld = buildShipWorld(
+        scene,
+        textures,
+        !isSoftwareGl && settingsRef.current.shadows,
+        nextMapId,
+      );
+    };
+
     const knifeSpot = new THREE.PointLight(0xfef08a, 0, 7, 1.5);
     scene.add(knifeSpot);
 
-    // First-Person Controls State
     const keys: Record<string, boolean> = {};
     let isPointerLocked = false;
     let isDragging = false;
@@ -378,7 +396,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       renderer.compile(scene, camera);
     }
 
-    // Reusable math vectors (zero GC in loop)
     const _lookTarget = new THREE.Vector3();
     const _camGoal = new THREE.Vector3();
     const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -407,8 +424,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     const syncEntities = (elapsed: number) => {
       const currentMode = modeRef.current;
       const players = playersRef.current;
+      const activeMap = getMapDefinition(mapIdRef.current);
 
-      // Sync Character Rigs
       const activeIds = new Set(players.map((p) => p.id));
       for (const [id, rig] of charRigs.entries()) {
         if (!activeIds.has(id)) {
@@ -420,12 +437,14 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       for (const p of players) {
         let rig = charRigs.get(p.id);
         if (!rig) {
-          rig = createCharacterModel(p.name, p.color, p.role);
+          rig = createCharacterModel(p.name, p.color, p.role, {
+            hatId: p.hatId,
+            visorId: p.visorId,
+          });
           shipWorld.shipGroup.add(rig.group);
           charRigs.set(p.id, rig);
         }
 
-        // Disguise handling (Deceiver role)
         if (p.disguisedAsId) {
           const target = players.find((o) => o.id === p.disguisedAsId);
           if (target) rig.setColor(target.color, target.name);
@@ -437,7 +456,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
         if (currentMode === 'intro_cinematic') {
           rig.group.visible = true;
-          const seat = BANQUET_SEATS[p.seatIndex % BANQUET_SEATS.length];
+          const seat = activeMap.banquetSeats[p.seatIndex % activeMap.banquetSeats.length];
           rig.group.position.set(seat.x, 0, seat.z);
           rig.group.rotation.y = seat.yaw;
           rig.setSitting(true);
@@ -455,7 +474,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         }
       }
 
-      // Sync Dead Bodies
       const bodyIds = new Set(bodiesRef.current.map((b) => b.id));
       for (const [id, mesh] of bodyMeshes.entries()) {
         if (!bodyIds.has(id)) {
@@ -472,7 +490,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         }
       }
 
-      // Sync Task Beacons + Sonar Pulse highlight
       const sonarOn = elapsed < sonarRef.current;
       tasksRef.current.forEach((t) => {
         const beacon = shipWorld.taskBeacons.get(t.id);
@@ -500,8 +517,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.getElapsedTime();
       const currentMode = modeRef.current;
+      const currentMapId = mapIdRef.current;
+      const activeMap = getMapDefinition(currentMapId);
 
-      // Reset intro timer when entering intro_cinematic
       if (currentMode !== lastViewportMode) {
         if (currentMode === 'intro_cinematic') {
           introElapsed = 0;
@@ -515,7 +533,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         lastViewportMode = currentMode;
       }
 
-      // Update FOV / Shadows if changed in Options
       if (camera.fov !== settingsRef.current.fov) {
         camera.fov = settingsRef.current.fov;
         camera.updateProjectionMatrix();
@@ -534,7 +551,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       if (currentMode === 'menu_preview') {
         viewModel.visible = false;
         knifeSpot.intensity = 0;
-        // Dramatic sweeping camera outside & over the ship bow and moonlit sea
         const angle = elapsed * 0.14;
         camera.position.set(
           Math.sin(angle) * 34,
@@ -546,18 +562,17 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         viewModel.visible = false;
         introElapsed += dt;
 
-        const killerSeat = BANQUET_SEATS[killerSeatRef.current % BANQUET_SEATS.length];
+        const killerSeat = activeMap.banquetSeats[killerSeatRef.current % activeMap.banquetSeats.length];
         const dirX = Math.sin(killerSeat.yaw);
         const dirZ = Math.cos(killerSeat.yaw);
 
         if (introElapsed < 4.2) {
-          // Orbit around the 10 passengers seated at the mahogany banquet table
           const p = introElapsed / 4.2;
           const sweep = -Math.PI * 0.8 + p * Math.PI * 1.25;
           camera.position.set(
-            Math.sin(sweep) * 7.8,
+            Math.sin(sweep) * 7.6,
             3.35 - p * 0.9,
-            Math.cos(sweep) * 9.5,
+            Math.cos(sweep) * 9.2,
           );
           camera.lookAt(0, 1.15, 0);
           knifeSpot.intensity = 0;
@@ -571,7 +586,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             soundEngine.playKnifeSting();
           }
 
-          // Zoom onto the killer's hand gripping the steel knife (chako)
           const t = Math.min(1, (introElapsed - 4.2) / 3.2);
           const handX = killerSeat.x + dirX * 0.45 - dirZ * 0.32;
           const handZ = killerSeat.z + dirZ * 0.45 + dirX * 0.32;
@@ -598,7 +612,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
         const local = playersRef.current.find((p) => p.id === localIdRef.current);
         if (local) {
-          // Local First-Person Movement (Keyboard + Mobile Touch Joystick)
           const joy = mobileMoveRef?.current || { x: 0, y: 0, sprint: false };
           const rawForward =
             (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
@@ -625,8 +638,14 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               vx = (vx / len) * moveSpeed * mag * dt;
               vz = (vz / len) * moveSpeed * mag * dt;
 
-              // Sub-stepped circle-vs-AABB wall & furniture collision solver
-              const resolved = resolvePlayerMovement(local.x, local.z, local.x + vx, local.z + vz, 0.62);
+              const resolved = resolvePlayerMovement(
+                local.x,
+                local.z,
+                local.x + vx,
+                local.z + vz,
+                0.62,
+                currentMapId,
+              );
               local.x = resolved.x;
               local.z = resolved.z;
               local.speed = moveSpeed * mag;
@@ -634,7 +653,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               stepAccumulator += dt * (sprinting ? 2.8 : 2.0);
               if (stepAccumulator >= 1) {
                 stepAccumulator = 0;
-                const room = getRoomAt(local.x, local.z);
+                const room = getRoomAt(local.x, local.z, currentMapId);
                 soundEngine.playFootstep(room?.indoor ?? true);
               }
             } else {
@@ -642,15 +661,21 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             }
           }
 
-          // Ghost free-camera bounded to ship perimeter if eliminated
           if (!local.alive) {
             const sinY = Math.sin(local.yaw);
             const cosY = Math.cos(local.yaw);
-            local.x = THREE.MathUtils.clamp(local.x + (-sinY * forward + cosY * strafe) * 7 * dt, -24.2, 24.2);
-            local.z = THREE.MathUtils.clamp(local.z + (-cosY * forward - sinY * strafe) * 7 * dt, -40.5, 34.2);
+            local.x = THREE.MathUtils.clamp(
+              local.x + (-sinY * forward + cosY * strafe) * 7 * dt,
+              activeMap.boundsClamp.xMin,
+              activeMap.boundsClamp.xMax,
+            );
+            local.z = THREE.MathUtils.clamp(
+              local.z + (-cosY * forward - sinY * strafe) * 7 * dt,
+              activeMap.boundsClamp.zMin,
+              activeMap.boundsClamp.zMax,
+            );
           }
 
-          // Camera Placement & Head Bobbing
           const bobOffset =
             settingsRef.current.headBob && local.speed > 0.2 && local.alive
               ? Math.sin(elapsed * 11) * 0.045
@@ -661,7 +686,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           _euler.set(local.pitch, local.yaw, 0, 'YXZ');
           camera.quaternion.setFromEuler(_euler);
 
-          // First-person Viewmodel
           viewModel.visible = local.alive && !local.inVent;
           vmKnife.visible = local.team === 'imposter';
           if (knifeSwingTimeRef.current > 0) {
@@ -674,13 +698,11 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             viewModel.rotation.x = 0;
           }
 
-          // Throttled Nearby Interaction Check (10Hz)
           if (elapsed - lastNearbyCheck > 0.1) {
             lastNearbyCheck = elapsed;
-            const room = getRoomAt(local.x, local.z);
+            const room = getRoomAt(local.x, local.z, currentMapId);
             let prompt: NearbyPrompt | null = null;
 
-            // Priority 1: Report Dead Body
             const nearBody = bodiesRef.current.find(
               (b) => !b.reported && Math.hypot(b.x - local.x, b.z - local.z) < 3.2,
             );
@@ -693,7 +715,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               };
             }
 
-            // Priority 2: Imposter Kill Target
             if (!prompt && local.alive && local.team === 'imposter' && local.killCooldown <= 0) {
               const target = playersRef.current.find(
                 (p) =>
@@ -712,7 +733,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               }
             }
 
-            // Priority 3: Fix Active Sabotage
             if (!prompt && local.alive && sab.active !== 'none') {
               const fix = sab.fixPoints.find(
                 (fp) => !fp.fixed && Math.hypot(fp.x - local.x, fp.z - local.z) < 2.8,
@@ -727,12 +747,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               }
             }
 
-            // Priority 4: Emergency Bell
             if (
               !prompt &&
               local.alive &&
-              Math.hypot(local.x - EMERGENCY_BELL_POS.x, local.z - EMERGENCY_BELL_POS.z) <
-                EMERGENCY_BELL_POS.radius
+              Math.hypot(
+                local.x - activeMap.emergencyBellPos.x,
+                local.z - activeMap.emergencyBellPos.z,
+              ) < activeMap.emergencyBellPos.radius
             ) {
               prompt = {
                 kind: 'bell',
@@ -742,7 +763,6 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               };
             }
 
-            // Priority 5: Task Terminal
             if (!prompt && local.alive && local.team === 'crewmate') {
               const task = tasksRef.current.find(
                 (t) => !t.completed && Math.hypot(t.x - local.x, t.z - local.z) < 2.5,
@@ -757,9 +777,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               }
             }
 
-            // Priority 6: Imposter Vent
             if (!prompt && local.alive && local.team === 'imposter') {
-              const vent = SHIP_VENTS.find((v) => Math.hypot(v.x - local.x, v.z - local.z) < 2.1);
+              const vent = activeMap.vents.find(
+                (v) => Math.hypot(v.x - local.x, v.z - local.z) < 2.1,
+              );
               if (vent) {
                 prompt = {
                   kind: 'vent',
@@ -809,6 +830,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       if (document.pointerLockElement === canvas) {
         document.exitPointerLock?.();
       }
+      shipWorld.dispose();
       renderer.dispose();
       if (canvas.parentElement === container) {
         container.removeChild(canvas);

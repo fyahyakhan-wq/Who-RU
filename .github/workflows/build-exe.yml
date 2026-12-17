@@ -116,11 +116,11 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Who-RU-v1.2.0-Android.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Who-RU-v1.3.0-Android.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: Who-RU-Android-APK
-          path: Who-RU-v1.2.0-Android.apk
+          path: Who-RU-v1.3.0-Android.apk
           if-no-files-found: error

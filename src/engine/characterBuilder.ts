@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { RoleId } from '../types/game';
+import type { HatId, RoleId, VisorId } from '../types/game';
 
 export interface CharacterRig {
   group: THREE.Group;
@@ -49,7 +49,6 @@ function makeNameplateTexture(name: string, colorHex: string): THREE.CanvasTextu
 export function createKnifeGroup(): THREE.Group {
   const knife = new THREE.Group();
 
-  // Mahogany handle
   const handleMat = new THREE.MeshStandardMaterial({
     color: 0x3b1810,
     roughness: 0.6,
@@ -59,7 +58,6 @@ export function createKnifeGroup(): THREE.Group {
   handle.position.y = 0.05;
   knife.add(handle);
 
-  // Brass crossguard
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xd4a353,
     roughness: 0.25,
@@ -69,7 +67,6 @@ export function createKnifeGroup(): THREE.Group {
   guard.position.y = 0.125;
   knife.add(guard);
 
-  // Gleaming curved steel blade (ExtrudeGeometry)
   const bladeShape = new THREE.Shape();
   bladeShape.moveTo(-0.022, 0);
   bladeShape.lineTo(0.022, 0);
@@ -104,10 +101,12 @@ export function createCharacterModel(
   name: string,
   colorHex: string,
   role: RoleId,
-  options?: { showRoleGear?: boolean },
+  options?: { showRoleGear?: boolean; hatId?: HatId; visorId?: VisorId },
 ): CharacterRig {
   const group = new THREE.Group();
   const showGear = options?.showRoleGear ?? true;
+  const hatId: HatId = options?.hatId || 'none';
+  const visorId: VisorId = options?.visorId || 'standard';
 
   const suitMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(colorHex),
@@ -153,7 +152,6 @@ export function createCharacterModel(
   coat.castShadow = true;
   group.add(coat);
 
-  // Brass belt & buckle
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 16), bootMat);
   belt.position.y = 0.74;
   group.add(belt);
@@ -161,7 +159,6 @@ export function createCharacterModel(
   buckle.position.set(0, 0.74, 0.25);
   group.add(buckle);
 
-  // Brass double-breasted buttons
   for (let i = 0; i < 3; i++) {
     [-0.08, 0.08].forEach((bx) => {
       const btn = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), brassMat);
@@ -170,14 +167,13 @@ export function createCharacterModel(
     });
   }
 
-  // Shoulder Epaulettes
   [-0.29, 0.29].forEach((sx) => {
     const ep = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.16), brassMat);
     ep.position.set(sx, 1.36, 0);
     group.add(ep);
   });
 
-  // 2. Backpack / Marine Gear
+  // 2. Backpack
   const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.18), darkCoatMat);
   pack.position.set(0, 1.05, -0.27);
   pack.castShadow = true;
@@ -186,7 +182,7 @@ export function createCharacterModel(
   packTank.position.set(0.09, 1.06, -0.35);
   group.add(packTank);
 
-  // 3. Head Group
+  // 3. Head Group + Custom Visors & Hats
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.48, 0);
   group.add(headGroup);
@@ -196,27 +192,114 @@ export function createCharacterModel(
   head.castShadow = true;
   headGroup.add(head);
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.16), visorMat);
-  visor.position.set(0, 0.14, 0.14);
-  headGroup.add(visor);
+  // Visor / Eyewear customization
+  if (visorId === 'gold_shades') {
+    const shades = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.11, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.15, metalness: 0.85 }),
+    );
+    shades.position.set(0, 0.15, 0.15);
+    headGroup.add(shades);
+  } else if (visorId === 'night_goggles') {
+    const goggleGlow = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+    });
+    [-0.085, 0.085].forEach((gx) => {
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.08, 12), goggleGlow);
+      lens.rotation.x = Math.PI / 2;
+      lens.position.set(gx, 0.15, 0.2);
+      headGroup.add(lens);
+    });
+  } else if (visorId === 'eyepatch') {
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.16), visorMat);
+    visor.position.set(0, 0.14, 0.14);
+    headGroup.add(visor);
+    const patch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.04), bootMat);
+    patch.position.set(0.075, 0.15, 0.22);
+    headGroup.add(patch);
+  } else if (visorId === 'monocle') {
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.16), visorMat);
+    visor.position.set(0, 0.14, 0.14);
+    headGroup.add(visor);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.015, 8, 16), brassMat);
+    ring.position.set(-0.075, 0.15, 0.23);
+    headGroup.add(ring);
+  } else {
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.16), visorMat);
+    visor.position.set(0, 0.14, 0.14);
+    headGroup.add(visor);
+    const visorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.17, 0.04), brassMat);
+    visorFrame.position.set(0, 0.14, 0.19);
+    headGroup.add(visorFrame);
+  }
 
-  const visorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.17, 0.04), brassMat);
-  visorFrame.position.set(0, 0.14, 0.19);
-  headGroup.add(visorFrame);
+  // Hat customization (falls back to role gear if 'none' not explicitly requested)
+  const effectiveHat: HatId | 'role' =
+    hatId !== 'none' ? hatId : options?.hatId === 'none' ? 'none' : showGear ? 'role' : 'none';
 
-  // Role-specific decorative accessories
-  if (showGear) {
-    if (role === 'captain') {
-      const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.03, 18), bootMat);
-      capBrim.position.set(0, 0.28, 0.04);
-      headGroup.add(capBrim);
-      const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.12, 18), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
-      capCrown.position.set(0, 0.35, 0);
-      headGroup.add(capCrown);
-      const badge = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), brassMat);
-      badge.position.set(0, 0.35, 0.21);
-      headGroup.add(badge);
-    } else if (role === 'medic') {
+  if (effectiveHat === 'captain_cap' || (effectiveHat === 'role' && role === 'captain')) {
+    const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.03, 18), bootMat);
+    capBrim.position.set(0, 0.28, 0.04);
+    headGroup.add(capBrim);
+    const capCrown = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.21, 0.12, 18),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }),
+    );
+    capCrown.position.set(0, 0.35, 0);
+    headGroup.add(capCrown);
+    const badge = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), brassMat);
+    badge.position.set(0, 0.35, 0.21);
+    headGroup.add(badge);
+  } else if (effectiveHat === 'beanie') {
+    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.23, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), suitMat);
+    beanie.position.y = 0.2;
+    headGroup.add(beanie);
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), brassMat);
+    pom.position.y = 0.44;
+    headGroup.add(pom);
+  } else if (effectiveHat === 'chef_hat') {
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 16), whiteMat);
+    band.position.y = 0.3;
+    headGroup.add(band);
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), whiteMat);
+    puff.position.y = 0.44;
+    headGroup.add(puff);
+  } else if (effectiveHat === 'pirate_hat') {
+    const tricornMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.6 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.04, 3), tricornMat);
+    brim.position.set(0, 0.31, 0);
+    headGroup.add(brim);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.22, 0.14, 14), tricornMat);
+    crown.position.set(0, 0.38, 0);
+    headGroup.add(crown);
+    const emblem = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), brassMat);
+    emblem.position.set(0, 0.36, 0.22);
+    headGroup.add(emblem);
+  } else if (effectiveHat === 'diving_helm') {
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.275, 16, 14), brassMat);
+    dome.position.y = 0.15;
+    headGroup.add(dome);
+    const port = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 12), visorMat);
+    port.rotation.x = Math.PI / 2;
+    port.position.set(0, 0.16, 0.25);
+    headGroup.add(port);
+  } else if (effectiveHat === 'crown') {
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.18, metalness: 0.92 });
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.12, 16), crownMat);
+    ring.position.y = 0.36;
+    headGroup.add(ring);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.1, 6), crownMat);
+      spike.position.set(Math.cos(a) * 0.17, 0.45, Math.sin(a) * 0.17);
+      headGroup.add(spike);
+    }
+  } else if (effectiveHat === 'role') {
+    if (role === 'medic') {
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.225, 0.06, 16), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 }));
       band.position.y = 0.26;
       headGroup.add(band);
@@ -268,7 +351,6 @@ export function createCharacterModel(
   rHand.position.y = -0.52;
   rightArm.add(rHand);
 
-  // Knife attached to Right Hand
   const knifeGroup = createKnifeGroup();
   knifeGroup.position.set(0, -0.52, 0.04);
   knifeGroup.rotation.x = Math.PI / 2 - 0.25;
@@ -298,7 +380,7 @@ export function createCharacterModel(
   rBoot.position.set(0, -0.6, 0.04);
   rightLeg.add(rBoot);
 
-  // 6. Shield Aura Ring (for Medic ability)
+  // 6. Shield Aura Ring
   const shieldRing = new THREE.Mesh(
     new THREE.TorusGeometry(0.48, 0.03, 10, 32),
     new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.85 }),
@@ -313,7 +395,7 @@ export function createCharacterModel(
   const nameSprite = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthWrite: false }),
   );
-  nameSprite.position.set(0, 2.08, 0);
+  nameSprite.position.set(0, 2.15, 0);
   nameSprite.scale.set(1.35, 0.3, 1);
   group.add(nameSprite);
 
@@ -434,20 +516,17 @@ export function createDeadBodyMesh(colorHex: string, playerName: string): THREE.
     polygonOffsetUnits: -1,
   });
 
-  // Crimson pool on deck
   const pool = new THREE.Mesh(new THREE.CircleGeometry(0.68, 20), bloodMat);
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = 0.025;
   g.add(pool);
 
-  // Fallen torso
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.65, 14), suitMat);
   body.rotation.z = Math.PI / 2;
   body.position.set(0, 0.24, 0);
   body.castShadow = true;
   g.add(body);
 
-  // Bone / collar detail
   const bone = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.06, 0.26, 10),
     new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 }),
@@ -456,7 +535,6 @@ export function createDeadBodyMesh(colorHex: string, playerName: string): THREE.
   bone.position.set(0.42, 0.25, 0);
   g.add(bone);
 
-  // Floating tag
   const tex = makeNameplateTexture(`† ${playerName}`, '#ef4444');
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
   sprite.position.set(0, 0.9, 0);

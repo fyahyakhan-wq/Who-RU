@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   Anchor,
+  Award,
   Bot,
   Check,
   Copy,
   Download,
   Globe,
+  Lock,
+  Map as MapIcon,
   Mic,
   MicOff,
   Monitor,
+  Palette,
   Play,
   Power,
   RefreshCw,
@@ -23,6 +27,7 @@ import type {
   ChatMessage,
   GameSettings,
   LobbyPlayer,
+  MapId,
   MatchConfig,
   PublicRoomSummary,
   ScreenPhase,
@@ -32,10 +37,22 @@ import { useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useUpdateChecker } from '../hooks/useUpdateChecker';
+import {
+  HAT_OPTIONS,
+  SKIN_COLOR_OPTIONS,
+  VISOR_OPTIONS,
+  getLevelInfo,
+  type PlayerProfile,
+} from '../engine/progression';
+import { MAP_LIST } from '../engine/shipLayout';
 
 interface SplashAndMenuProps {
   phase: ScreenPhase;
   settings: GameSettings;
+  profile: PlayerProfile;
+  selectedMapId: MapId;
+  onSelectMap: (mapId: MapId) => void;
+  onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onNavigate: (phase: ScreenPhase) => void;
   onStartSingleplayer: (config: MatchConfig) => void;
@@ -65,6 +82,10 @@ interface SplashAndMenuProps {
 export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   phase,
   settings,
+  profile,
+  selectedMapId,
+  onSelectMap,
+  onUpdateProfile,
   onUpdateSettings,
   onNavigate,
   onStartSingleplayer,
@@ -91,10 +112,12 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const t = useT(settings.language);
   const pwa = usePWAInstall();
   const updater = useUpdateChecker();
+  const lvInfo = getLevelInfo(profile.xp);
   const [optTab, setOptTab] = useState<'language' | 'display' | 'sound' | 'updates'>('language');
   const [spPlayers, setSpPlayers] = useState(10);
   const [spImposters, setSpImposters] = useState(2);
   const [spDiff, setSpDiff] = useState<'casual' | 'smart' | 'ruthless'>('smart');
+  const [spRolePref, setSpRolePref] = useState<'random' | 'crewmate' | 'imposter'>('random');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
@@ -225,7 +248,35 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             )}
 
-            <nav className="flex flex-col gap-3 max-w-sm">
+            {/* Player XP & Rank Progress Card */}
+            <div className="max-w-sm bg-[#0c1320]/95 border border-[#d4a353]/30 rounded-xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-2 font-bold text-[#f4efe6]">
+                  <span
+                    className="w-3.5 h-3.5 rounded-sm border border-white/30"
+                    style={{ backgroundColor: profile.skinColor }}
+                  />
+                  {settings.playerName || 'Captain'} · Lv.{lvInfo.level}
+                </span>
+                <span className="text-[#d4a353] font-semibold">
+                  {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-[#070b12] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#d4a353] transition-all duration-300"
+                  style={{ width: `${lvInfo.progressPct}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[11px] text-slate-400 font-mono-tabular">
+                <span>{profile.xp} XP</span>
+                <span>
+                  {lvInfo.currentLevelXp} / {lvInfo.nextLevelXp}
+                </span>
+              </div>
+            </div>
+
+            <nav className="flex flex-col gap-2.5 max-w-sm">
               <button
                 onClick={() => {
                   clickSfx();
@@ -248,7 +299,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   onRefreshRooms();
                   onNavigate('multiplayer_hub');
                 }}
-                className="flex items-center justify-between px-5 py-3.5 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
               >
                 <span className="flex items-center gap-3">
                   <Users className="w-5 h-5 text-[#d4a353]" />
@@ -260,9 +311,23 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               <button
                 onClick={() => {
                   clickSfx();
+                  onNavigate('wardrobe');
+                }}
+                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-3">
+                  <Palette className="w-5 h-5 text-[#d4a353]" />
+                  {t.wardrobe}
+                </span>
+                <Award className="w-4 h-4 text-[#d4a353]" />
+              </button>
+
+              <button
+                onClick={() => {
+                  clickSfx();
                   onNavigate('options');
                 }}
-                className="flex items-center justify-between px-5 py-3.5 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
               >
                 <span className="flex items-center gap-3">
                   <Settings className="w-5 h-5 text-[#d4a353]" />
@@ -336,9 +401,163 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
           </div>
         )}
 
+        {phase === 'wardrobe' && (
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-7 space-y-5 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+              <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.wardrobeTitle}</h2>
+              <button
+                onClick={() => {
+                  clickSfx();
+                  onNavigate('menu');
+                }}
+                className="text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-md border border-white/10"
+              >
+                {t.back}
+              </button>
+            </div>
+
+            {/* XP & Rank Summary */}
+            <div className="p-4 bg-[#070b12] border border-[#d4a353]/35 rounded-xl flex items-center gap-4">
+              <div
+                className="w-14 h-16 rounded-xl border-2 border-white/25 flex flex-col items-center justify-center shrink-0 shadow-inner"
+                style={{ backgroundColor: profile.skinColor }}
+              >
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/50 text-white uppercase">
+                  {profile.hatId === 'none' ? 'CREW' : profile.hatId.split('_')[0]}
+                </span>
+                <span className="mt-1 w-8 h-2.5 rounded bg-cyan-300/90 border border-black/40" />
+              </div>
+              <div className="flex-1 min-w-0 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-white truncate">
+                    Lv.{lvInfo.level} · {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
+                  </span>
+                  <span className="font-mono-tabular text-[#d4a353]">{profile.xp} XP</span>
+                </div>
+                <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#d4a353]"
+                    style={{ width: `${lvInfo.progressPct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
+                  <span>Matches: {profile.matchesPlayed}</span>
+                  <span>Wins: {profile.wins}</span>
+                  <span>Tasks: {profile.tasksDone}</span>
+                  <span>Kills: {profile.kills}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Coat Color */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-300">{t.suitColor}</label>
+              <div className="grid grid-cols-6 gap-2">
+                {SKIN_COLOR_OPTIONS.map((c) => {
+                  const locked = lvInfo.level < c.unlockLevel;
+                  const active = profile.skinColor === c.hex;
+                  return (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      disabled={locked}
+                      title={
+                        locked
+                          ? `${t.lockedAtLv} ${c.unlockLevel}`
+                          : settings.language === 'ur'
+                            ? c.nameUr
+                            : c.nameEn
+                      }
+                      onClick={() => {
+                        clickSfx();
+                        onUpdateProfile({ skinColor: c.hex });
+                      }}
+                      className={`h-10 rounded-lg border-2 flex items-center justify-center relative transition-transform ${
+                        active ? 'border-white scale-105' : 'border-white/15'
+                      } ${locked ? 'opacity-45 cursor-not-allowed' : 'hover:scale-105'}`}
+                      style={{ backgroundColor: c.hex }}
+                    >
+                      {locked && (
+                        <span className="px-1 py-0.5 rounded bg-black/75 text-[10px] font-bold text-white flex items-center gap-0.5">
+                          <Lock className="w-2.5 h-2.5" />
+                          {c.unlockLevel}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hats */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-300">{t.headgear}</label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {HAT_OPTIONS.map((h) => {
+                  const locked = lvInfo.level < h.unlockLevel;
+                  const active = profile.hatId === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => {
+                        clickSfx();
+                        onUpdateProfile({ hatId: h.id });
+                      }}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1 ${
+                        active
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-300'
+                      } ${locked ? 'opacity-45 cursor-not-allowed' : 'hover:border-white/30'}`}
+                    >
+                      <span className="truncate">{settings.language === 'ur' ? h.nameUr : h.nameEn}</span>
+                      {locked && (
+                        <span className="text-[10px] text-[#d4a353] shrink-0">Lv.{h.unlockLevel}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Visors */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-300">{t.eyewear}</label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {VISOR_OPTIONS.map((v) => {
+                  const locked = lvInfo.level < v.unlockLevel;
+                  const active = profile.visorId === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => {
+                        clickSfx();
+                        onUpdateProfile({ visorId: v.id });
+                      }}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1 ${
+                        active
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-300'
+                      } ${locked ? 'opacity-45 cursor-not-allowed' : 'hover:border-white/30'}`}
+                    >
+                      <span className="truncate">{settings.language === 'ur' ? v.nameUr : v.nameEn}</span>
+                      {locked && (
+                        <span className="text-[10px] text-[#d4a353] shrink-0">Lv.{v.unlockLevel}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {phase === 'singleplayer_setup' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-7 space-y-5 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.singleplayer}</h2>
               <button
                 onClick={() => {
@@ -361,6 +580,68 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   onChange={(e) => onUpdateSettings({ playerName: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm text-white focus:outline-none focus:border-[#d4a353]"
                 />
+              </div>
+
+              {/* Map Selection */}
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5 flex items-center gap-1.5">
+                  <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
+                  {t.selectMap}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {MAP_LIST.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onSelectMap(m.id);
+                      }}
+                      className={`p-2.5 rounded-lg border text-left transition-colors ${
+                        selectedMapId === m.id
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-300 hover:border-white/30'
+                      }`}
+                    >
+                      <p className="text-xs font-bold truncate" style={{ color: m.badgeColor }}>
+                        {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                      </p>
+                      <p className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">
+                        {settings.language === 'ur' ? m.subtitleUr : m.subtitleEn}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Role Preference: Random / Crewmate / Imposter */}
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">{t.rolePreference}</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'random', label: t.roleRandom, activeCls: 'bg-[#d4a353]/20 border-[#d4a353] text-white' },
+                      { id: 'crewmate', label: t.roleCrewmate, activeCls: 'bg-sky-600/30 border-sky-400 text-white' },
+                      { id: 'imposter', label: t.roleImposter, activeCls: 'bg-rose-600/30 border-rose-400 text-white' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        setSpRolePref(opt.id);
+                      }}
+                      className={`py-2 px-2 text-xs font-semibold rounded-lg border transition-colors ${
+                        spRolePref === opt.id
+                          ? opt.activeCls
+                          : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -430,9 +711,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 clickSfx();
                 onStartSingleplayer({
                   mode: 'singleplayer',
+                  mapId: selectedMapId,
                   totalPlayers: spPlayers,
                   imposterCount: spImposters,
                   botDifficulty: spDiff,
+                  rolePreference: spRolePref,
                 });
               }}
               className="w-full py-3.5 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors flex items-center justify-center gap-2"
@@ -761,6 +1044,62 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 </button>
               </form>
             </div>
+
+            {isLobbyHost && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                  <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
+                  {t.selectMap}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {MAP_LIST.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onSelectMap(m.id);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-bold truncate ${
+                        selectedMapId === m.id
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {isLobbyHost && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                  <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
+                  {t.selectMap}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {MAP_LIST.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onSelectMap(m.id);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-bold truncate ${
+                        selectedMapId === m.id
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {isLobbyHost ? (
               <button

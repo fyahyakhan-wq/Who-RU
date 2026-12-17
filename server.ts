@@ -15,6 +15,8 @@ interface ConnectedPlayer {
   id: string;
   name: string;
   color: string;
+  hatId: string;
+  visorId: string;
   isHost: boolean;
   ready: boolean;
   micEnabled: boolean;
@@ -96,6 +98,8 @@ function serializeLobbyPlayers(room: GameRoom) {
     id: p.id,
     name: p.name,
     color: p.color,
+    hatId: p.hatId,
+    visorId: p.visorId,
     isHost: p.isHost,
     ready: p.ready,
     micEnabled: p.micEnabled,
@@ -121,7 +125,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '1.2.0', build: 120 });
+      res.json({ version: '1.3.0', build: 130 });
     }
   });
 
@@ -182,11 +186,16 @@ async function startServer() {
       if (type === 'room:create') {
         const name = String(msg.name || 'Sailor').slice(0, 18);
         const mode = msg.mode === 'lan' ? 'lan' : 'online';
+        const requestedColor = typeof msg.color === 'string' && msg.color.startsWith('#') ? msg.color.slice(0, 16) : PALETTE[0];
+        const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
+        const visorId = typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : 'standard';
         const code = generateRoomCode();
         const player: ConnectedPlayer = {
           id: clientId,
           name,
-          color: PALETTE[0],
+          color: requestedColor,
+          hatId,
+          visorId,
           isHost: true,
           ready: true,
           micEnabled: false,
@@ -238,11 +247,19 @@ async function startServer() {
           return;
         }
         const usedColors = new Set(Array.from(room.players.values()).map((p) => p.color));
-        const color = PALETTE.find((c) => !usedColors.has(c)) || PALETTE[room.players.size % PALETTE.length];
+        const requestedColor = typeof msg.color === 'string' && msg.color.startsWith('#') ? msg.color.slice(0, 16) : '';
+        const color =
+          requestedColor && !usedColors.has(requestedColor)
+            ? requestedColor
+            : PALETTE.find((c) => !usedColors.has(c)) || PALETTE[room.players.size % PALETTE.length];
+        const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
+        const visorId = typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : 'standard';
         const player: ConnectedPlayer = {
           id: clientId,
           name,
           color,
+          hatId,
+          visorId,
           isHost: false,
           ready: true,
           micEnabled: false,
@@ -297,10 +314,12 @@ async function startServer() {
       if (type === 'match:start' && room.hostId === clientId) {
         room.status = 'playing';
         const assignments = msg.assignments;
+        const mapId = typeof msg.mapId === 'string' ? msg.mapId : 'sovereign';
         const seed = Number(msg.seed || Date.now());
         broadcastRoom(room, {
           type: 'match:started',
           assignments,
+          mapId,
           seed,
         });
         return;
@@ -423,7 +442,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: { server },
+        hmr: process.env.DISABLE_HMR !== 'true' ? { server } : false,
       },
       appType: 'spa',
     });

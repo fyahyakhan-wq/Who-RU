@@ -17,6 +17,7 @@ import {
 import type {
   GameOverSummary,
   Language,
+  MapId,
   PlayerState,
   SabotageState,
   SabotageType,
@@ -25,10 +26,13 @@ import type {
 } from '../types/game';
 import { ROLES } from '../types/game';
 import { useT } from '../i18n/translations';
+import { getLevelInfo } from '../engine/progression';
+import { getMapDefinition } from '../engine/shipLayout';
 import type { NearbyPrompt } from './ShipViewport';
 
 interface GameHudProps {
   phase: ScreenPhase;
+  mapId: MapId;
   language: Language;
   players: PlayerState[];
   localPlayer: PlayerState | undefined;
@@ -61,6 +65,7 @@ interface GameHudProps {
 
 export const GameHud: React.FC<GameHudProps> = ({
   phase,
+  mapId,
   language,
   players,
   localPlayer,
@@ -91,6 +96,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   mobileMoveRef,
 }) => {
   const t = useT(language);
+  const mapDef = getMapDefinition(mapId);
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
   const [knobPos, setKnobPos] = useState({ x: 0, y: 0 });
   const [touchSprint, setTouchSprint] = useState(false);
@@ -125,8 +131,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-8">
         <div className="flex justify-between items-start">
           <div className="px-4 py-2 bg-[#070b12]/85 border border-[#d4a353]/40 rounded-lg">
-            <span className="font-display text-sm tracking-widest text-[#d4a353]">
-              S.S. SOVEREIGN · 10 PASSENGERS ABOARD
+            <span className="font-display text-sm tracking-widest text-[#d4a353] uppercase">
+              {(language === 'ur' ? mapDef.nameUr : mapDef.nameEn)} · 10 PASSENGERS ABOARD
             </span>
           </div>
           <button
@@ -176,9 +182,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   if (phase === 'gameover' && gameOver) {
     const crewWon = gameOver.winner === 'crewmate';
+    const xpReward = gameOver.xpReward;
+    const lvInfo = xpReward ? getLevelInfo(xpReward.newXp) : null;
     return (
-      <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#05080f]/92 px-6">
-        <div className="max-w-2xl w-full bg-[#0c1320] border border-[#d4a353]/40 rounded-xl p-8 space-y-6 text-center">
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#05080f]/92 px-4 overflow-y-auto py-6">
+        <div className="max-w-2xl w-full bg-[#0c1320] border border-[#d4a353]/40 rounded-xl p-6 md:p-8 space-y-5 text-center">
           <h2
             className={`font-display text-3xl md:text-4xl font-extrabold ${
               crewWon ? 'text-emerald-400' : 'text-rose-500'
@@ -190,7 +198,42 @@ export const GameHud: React.FC<GameHudProps> = ({
             {language === 'ur' ? gameOver.reasonUr : gameOver.reasonEn}
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2">
+          {xpReward && lvInfo && (
+            <div className="p-4 bg-[#070b12] border border-[#d4a353]/35 rounded-xl text-left space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#d4a353] uppercase tracking-wider">
+                  {t.xpEarnedTitle}: +{xpReward.totalEarned} XP
+                </span>
+                <span className="text-xs font-mono-tabular font-bold text-white">
+                  Lv.{lvInfo.level} · {language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
+                  {xpReward.newLevel > xpReward.oldLevel && (
+                    <span className="ml-2 text-emerald-400">{t.levelUpText}</span>
+                  )}
+                </span>
+              </div>
+              <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#d4a353] transition-all duration-500"
+                  style={{ width: `${lvInfo.progressPct}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-300">
+                {xpReward.breakdown.map((b, idx) => (
+                  <span key={idx}>
+                    {language === 'ur' ? b.labelUr : b.labelEn}:{' '}
+                    <strong className="text-emerald-300">+{b.amount}</strong>
+                  </span>
+                ))}
+              </div>
+              {xpReward.newlyUnlockedNames.length > 0 && (
+                <p className="text-xs text-emerald-300 font-semibold pt-1">
+                  {t.unlockedItems}: {xpReward.newlyUnlockedNames.join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
             {gameOver.players.map((p) => (
               <div
                 key={p.id}
@@ -266,24 +309,27 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Top-Right: Compact Ship Schematic Minimap */}
+      {/* Top-Right: Compact Vessel Schematic Minimap */}
       <div className="absolute top-4 right-4 bg-[#070b12]/88 border border-white/12 rounded-lg p-2.5">
         <svg width="118" height="156" viewBox="-28 -44 56 82" className="block">
-          {/* Ship Deck Silhouette */}
           <path
-            d="M -25 -36 L 0 -44 L 25 -36 L 25 34 L -25 34 Z"
+            d={mapDef.minimapOutlinePath}
             fill="#0d1626"
             stroke="#334155"
             strokeWidth="1.2"
           />
-          {/* Rooms */}
-          <rect x="-10" y="-12" width="20" height="24" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="-8.5" y="-35" width="17" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="-20" y="-23" width="9" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="11" y="-23" width="9" height="12" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="-20" y="-9.5" width="9" height="19.5" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="11" y="-9.5" width="9" height="19.5" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
-          <rect x="-13" y="22" width="26" height="13" fill="#1e293b" stroke="#475569" strokeWidth="0.6" />
+          {mapDef.minimapRooms.map((mr, i) => (
+            <rect
+              key={i}
+              x={mr.x}
+              y={mr.y}
+              width={mr.w}
+              height={mr.h}
+              fill="#1e293b"
+              stroke="#475569"
+              strokeWidth="0.6"
+            />
+          ))}
 
           {/* Pending Tasks */}
           {!commsJammed &&
