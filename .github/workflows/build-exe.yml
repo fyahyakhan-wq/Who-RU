@@ -1,0 +1,39 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build 3D frontend
+        run: npm run build
+
+      - name: Bundle Express + WebSocket server
+        run: npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.mjs
+
+      - name: Install Electron builder
+        run: npm install --no-save electron electron-builder
+
+      - name: Package Windows EXE
+        run: npx electron-builder --win
+
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Who-RU-Windows-EXE
+          path: release/*.exe

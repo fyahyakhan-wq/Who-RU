@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   Copy,
+  Download,
   Globe,
   Mic,
   MicOff,
@@ -30,6 +31,7 @@ import { ROLES } from '../types/game';
 import { useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useUpdateChecker } from '../hooks/useUpdateChecker';
 
 interface SplashAndMenuProps {
   phase: ScreenPhase;
@@ -88,15 +90,21 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
 }) => {
   const t = useT(settings.language);
   const pwa = usePWAInstall();
-  const [optTab, setOptTab] = useState<'language' | 'display' | 'sound'>('language');
+  const updater = useUpdateChecker();
+  const [optTab, setOptTab] = useState<'language' | 'display' | 'sound' | 'updates'>('language');
   const [spPlayers, setSpPlayers] = useState(10);
   const [spImposters, setSpImposters] = useState(2);
   const [spDiff, setSpDiff] = useState<'casual' | 'smart' | 'ruthless'>('smart');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
+  const [feedDraft, setFeedDraft] = useState(updater.feedUrl);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [installHint, setInstallHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFeedDraft(updater.feedUrl);
+  }, [updater.feedUrl]);
 
   useEffect(() => {
     setServerDraft(serverBaseUrl);
@@ -173,10 +181,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
 
       <div className="relative z-10 w-full max-w-xl pointer-events-auto">
         {phase === 'menu' && (
-          <div className="space-y-8">
+          <div className="space-y-6">
             <div>
               <p className="text-xs font-semibold tracking-[0.22em] text-[#d4a353] mb-2">
-                FARFX GAMES · S.S. SOVEREIGN
+                FARFX GAMES · S.S. SOVEREIGN · v{updater.currentVersion}
               </p>
               <h1 className="font-display text-5xl md:text-7xl font-extrabold text-[#f4efe6] tracking-tight leading-none">
                 {t.gameTitle}
@@ -185,6 +193,37 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 {t.tagline}
               </p>
             </div>
+
+            {updater.status === 'available' && (
+              <div className="max-w-sm bg-emerald-950/90 border border-emerald-400/50 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
+                    <Download className="w-4 h-4 text-emerald-400" />
+                    {t.updateAvailable}
+                    {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      void updater.applyUpdate();
+                    }}
+                    className="px-3 py-1 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 whitespace-nowrap"
+                  >
+                    {t.updateNow}
+                  </button>
+                </div>
+                {(settings.language === 'ur'
+                  ? updater.remoteInfo?.notesUr
+                  : updater.remoteInfo?.notesEn) && (
+                  <p className="text-[11px] text-emerald-100/85 leading-relaxed">
+                    {settings.language === 'ur'
+                      ? updater.remoteInfo?.notesUr
+                      : updater.remoteInfo?.notesEn}
+                  </p>
+                )}
+              </div>
+            )}
 
             <nav className="flex flex-col gap-3 max-w-sm">
               <button
@@ -757,14 +796,14 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </button>
             </div>
 
-            {/* Segmented Option Tabs: Language | Display | Sound */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
+            {/* Segmented Option Tabs: Language | Display | Sound | Updates */}
+            <div className="grid grid-cols-4 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
               <button
                 onClick={() => {
                   clickSfx();
                   setOptTab('language');
                 }}
-                className={`py-2 px-3 rounded-md text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   optTab === 'language'
                     ? 'bg-[#d4a353] text-[#070b12]'
                     : 'text-slate-300 hover:text-white'
@@ -778,7 +817,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   clickSfx();
                   setOptTab('display');
                 }}
-                className={`py-2 px-3 rounded-md text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   optTab === 'display'
                     ? 'bg-[#d4a353] text-[#070b12]'
                     : 'text-slate-300 hover:text-white'
@@ -792,7 +831,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   clickSfx();
                   setOptTab('sound');
                 }}
-                className={`py-2 px-3 rounded-md text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   optTab === 'sound'
                     ? 'bg-[#d4a353] text-[#070b12]'
                     : 'text-slate-300 hover:text-white'
@@ -800,6 +839,20 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               >
                 <Volume2 className="w-3.5 h-3.5" />
                 {t.tabSound}
+              </button>
+              <button
+                onClick={() => {
+                  clickSfx();
+                  setOptTab('updates');
+                }}
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  optTab === 'updates'
+                    ? 'bg-[#d4a353] text-[#070b12]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t.tabUpdates}
               </button>
             </div>
 
@@ -1021,6 +1074,103 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 >
                   {t.muteAll}: {settings.muted ? 'YES' : 'NO'}
                 </button>
+              </div>
+            )}
+
+            {optTab === 'updates' && (
+              <div className="space-y-4">
+                <div className="p-3.5 bg-[#070b12] border border-white/10 rounded-lg flex items-center justify-between gap-3">
+                  <div className="text-xs space-y-0.5">
+                    <p className="text-slate-400">{t.currentVersionLabel}</p>
+                    <p className="font-mono-tabular font-bold text-white">
+                      Who RU v{updater.currentVersion} (Build {updater.currentBuild})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      void updater.checkForUpdates();
+                    }}
+                    disabled={updater.status === 'checking'}
+                    className="px-3.5 py-2 bg-[#d4a353] text-[#070b12] text-xs font-bold rounded-lg hover:bg-[#e5b86b] disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${updater.status === 'checking' ? 'animate-spin' : ''}`} />
+                    {updater.status === 'checking' ? t.checkingUpdates : t.checkForUpdates}
+                  </button>
+                </div>
+
+                {updater.status === 'up_to_date' && (
+                  <div className="p-3 bg-emerald-950/40 border border-emerald-500/35 rounded-lg text-xs text-emerald-200">
+                    {t.upToDate} (v{updater.currentVersion})
+                  </div>
+                )}
+
+                {updater.status === 'available' && (
+                  <div className="p-3.5 bg-emerald-950/70 border border-emerald-400/60 rounded-lg space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-emerald-200">
+                        {t.updateAvailable}
+                        {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          void updater.applyUpdate();
+                        }}
+                        className="px-3.5 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 whitespace-nowrap"
+                      >
+                        {t.updateNow}
+                      </button>
+                    </div>
+                    {(settings.language === 'ur'
+                      ? updater.remoteInfo?.notesUr
+                      : updater.remoteInfo?.notesEn) && (
+                      <p className="text-xs text-emerald-100/90 leading-relaxed">
+                        {settings.language === 'ur'
+                          ? updater.remoteInfo?.notesUr
+                          : updater.remoteInfo?.notesEn}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {updater.status === 'error' && (
+                  <div className="p-3 bg-rose-950/50 border border-rose-500/40 rounded-lg text-xs text-rose-200">
+                    {t.updateError}
+                  </div>
+                )}
+
+                {updater.status === 'offline' && (
+                  <div className="p-3 bg-slate-900/90 border border-white/10 rounded-lg text-xs text-slate-300">
+                    {t.updateOffline}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <label className="block text-[11px] text-slate-400">{t.updateFeedLabel}</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={feedDraft}
+                      onChange={(e) => setFeedDraft(e.target.value)}
+                      placeholder="/version.json or https://.../version.json"
+                      className="flex-1 px-3 py-2 bg-[#070b12] border border-white/15 rounded-lg text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        updater.setFeedUrl(feedDraft);
+                        void updater.checkForUpdates(feedDraft);
+                      }}
+                      className="px-3 py-2 bg-[#1a2538] border border-white/15 rounded-lg text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap"
+                    >
+                      {t.saveAndCheck}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>

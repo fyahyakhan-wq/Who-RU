@@ -1,0 +1,8 @@
+{
+  "version": "1.2.0",
+  "build": 120,
+  "releasedAt": "2026-12-16",
+  "notesEn": "Ship wall collisions fixed, WebRTC Voice Chat, Mobile touch controls, Hotspot LAN connect, and Update Checker.",
+  "notesUr": "Deewaron ki collision theek, Voice Chat, Mobile touch controls, Hotspot LAN aur Update Checker shamil.",
+  "downloadUrl": ""
+}

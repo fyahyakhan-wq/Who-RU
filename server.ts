@@ -112,6 +112,19 @@ async function startServer() {
     next();
   });
 
+  app.get('/version.json', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const pubVer = path.resolve(__dirname, 'public', 'version.json');
+    const distVer = path.resolve(__dirname, 'dist', 'version.json');
+    const filePath = fs.existsSync(pubVer) ? pubVer : distVer;
+    if (fs.existsSync(filePath)) {
+      res.sendFile(filePath);
+    } else {
+      res.json({ version: '1.2.0', build: 120 });
+    }
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
@@ -405,13 +418,12 @@ async function startServer() {
   const distPath = path.resolve(__dirname, 'dist');
 
   if (!isProd || !fs.existsSync(distPath)) {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: hmrDisabled ? false : { server },
-        ...(hmrDisabled ? { ws: false as const } : {}),
+        allowedHosts: true,
+        ws: { server },
       },
       appType: 'spa',
     });
