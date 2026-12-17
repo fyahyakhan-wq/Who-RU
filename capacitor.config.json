@@ -1,0 +1,9 @@
+{
+  "appId": "com.farfxgames.whoru",
+  "appName": "Who RU",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}
