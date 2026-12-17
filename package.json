@@ -2,6 +2,8 @@
   "name": "react-example",
   "private": true,
   "version": "1.2.0",
+  "description": "Who RU — 3D Social Deduction Game by FarFX Games",
+  "author": "FarFX Games",
   "type": "module",
   "main": "electron/main.cjs",
   "build": {
@@ -16,7 +18,6 @@
       "public/**/*",
       "electron/**/*",
       "server.mjs",
-      "node_modules/**/*",
       "package.json"
     ],
     "win": {
@@ -24,7 +25,8 @@
         "nsis",
         "portable"
       ],
-      "icon": "public/pwa-512x512.png"
+      "icon": "public/pwa-512x512.png",
+      "signAndEditExecutable": false
     }
   },
   "scripts": {

@@ -14,7 +14,7 @@ if %errorlevel% neq 0 (
 )
 
 echo [1/5] Installing dependencies...
-call npm install
+call npm install --legacy-peer-deps --no-audit --no-fund
 if %errorlevel% neq 0 goto :fail
 
 echo [2/5] Building 3D game frontend...
@@ -26,10 +26,11 @@ call npx esbuild server.ts --bundle --platform=node --format=esm --packages=exte
 if %errorlevel% neq 0 goto :fail
 
 echo [4/5] Installing Electron packager...
-call npm install --no-save electron electron-builder
+call npm install -D electron electron-builder --legacy-peer-deps --no-audit --no-fund
 if %errorlevel% neq 0 goto :fail
 
 echo [5/5] Creating Windows .exe...
+set CSC_IDENTITY_AUTO_DISCOVERY=false
 call npx electron-builder --win
 if %errorlevel% neq 0 goto :fail
 
