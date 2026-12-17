@@ -1,9 +1,13 @@
-const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+
+// Prevent Chromium net::ERR_HTTP2_PROTOCOL_ERROR on Windows / GitHub CDN
+app.commandLine.appendSwitch('disable-http2');
 
 let mainWindow = null;
 
@@ -125,25 +129,75 @@ function sha256File(filePath) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function netFetchBuffer(url, onChunk) {
+function nodeGetResponse(targetUrl, redirectsLeft = 8) {
   return new Promise((resolve, reject) => {
-    const request = net.request({ method: 'GET', url, redirect: 'follow' });
-    request.on('response', (response) => {
-      if (response.statusCode >= 400) {
-        reject(new Error(`HTTP ${response.statusCode}`));
-        return;
-      }
-      const chunks = [];
-      response.on('data', (chunk) => {
-        chunks.push(chunk);
-        if (onChunk) onChunk(chunk.length);
-      });
-      response.on('end', () => resolve(Buffer.concat(chunks)));
-      response.on('error', (err) => reject(err));
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const client = parsed.protocol === 'http:' ? http : https;
+    const req = client.get(
+      parsed,
+      {
+        headers: {
+          'User-Agent': 'WhoRU-Updater/1.3.4',
+          Accept: '*/*',
+          Connection: 'close',
+        },
+      },
+      (response) => {
+        const status = response.statusCode || 0;
+        const location = response.headers.location;
+        if (location && [301, 302, 303, 307, 308].includes(status)) {
+          response.resume();
+          if (redirectsLeft <= 0) {
+            reject(new Error('Too many redirects'));
+            return;
+          }
+          const nextUrl = new URL(location, parsed).toString();
+          resolve(nodeGetResponse(nextUrl, redirectsLeft - 1));
+          return;
+        }
+        if (status >= 400 || status === 0) {
+          response.resume();
+          reject(new Error(`HTTP ${status}`));
+          return;
+        }
+        resolve(response);
+      },
+    );
+    req.setTimeout(25000, () => {
+      req.destroy(new Error('Network request timeout'));
     });
-    request.on('error', (err) => reject(err));
-    request.end();
+    req.on('error', (err) => reject(err));
   });
+}
+
+async function netFetchBuffer(targetUrl, onChunk, retries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await nodeGetResponse(targetUrl);
+      return await new Promise((resolve, reject) => {
+        const chunks = [];
+        response.on('data', (chunk) => {
+          chunks.push(chunk);
+          if (onChunk) onChunk(chunk.length);
+        });
+        response.on('end', () => resolve(Buffer.concat(chunks)));
+        response.on('error', (err) => reject(err));
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr || new Error('Network fetch failed');
 }
 
 function computeDeltaPlan(manifest) {
@@ -204,61 +258,75 @@ function sendUpdaterProgress(payload) {
   }
 }
 
-function downloadFileWithProgress(url, destPath) {
-  return new Promise((resolve, reject) => {
-    const request = net.request({ method: 'GET', url, redirect: 'follow' });
-    let lastEmit = 0;
+async function downloadFileWithProgress(targetUrl, destPath, retries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await nodeGetResponse(targetUrl);
+      return await new Promise((resolve, reject) => {
+        const rawLen = response.headers['content-length'];
+        const totalBytes = Number(Array.isArray(rawLen) ? rawLen[0] : rawLen) || 0;
+        let downloadedBytes = 0;
+        let lastEmit = 0;
 
-    request.on('response', (response) => {
-      if (response.statusCode >= 400) {
-        reject(new Error(`HTTP ${response.statusCode}`));
-        return;
-      }
+        const out = fs.createWriteStream(destPath);
+        let settled = false;
+        const fail = (err) => {
+          if (settled) return;
+          settled = true;
+          out.destroy();
+          try {
+            if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+          } catch {
+            // ignore partial file cleanup
+          }
+          reject(err);
+        };
 
-      const rawLen = response.headers['content-length'];
-      const totalBytes = Number(Array.isArray(rawLen) ? rawLen[0] : rawLen) || 0;
-      let downloadedBytes = 0;
+        out.on('error', fail);
+        response.on('error', fail);
 
-      const out = fs.createWriteStream(destPath);
-      out.on('error', (err) => reject(err));
+        response.on('data', (chunk) => {
+          downloadedBytes += chunk.length;
+          if (!out.write(chunk)) {
+            response.pause();
+            out.once('drain', () => response.resume());
+          }
+          const now = Date.now();
+          if (now - lastEmit >= 90) {
+            lastEmit = now;
+            const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+            sendUpdaterProgress({
+              phase: 'downloading',
+              downloadedBytes,
+              totalBytes,
+              percent,
+            });
+          }
+        });
 
-      response.on('data', (chunk) => {
-        downloadedBytes += chunk.length;
-        out.write(chunk);
-        const now = Date.now();
-        if (now - lastEmit >= 90) {
-          lastEmit = now;
-          const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
-          sendUpdaterProgress({
-            phase: 'downloading',
-            downloadedBytes,
-            totalBytes,
-            percent,
+        response.on('end', () => {
+          out.end(() => {
+            if (settled) return;
+            settled = true;
+            sendUpdaterProgress({
+              phase: 'installing',
+              downloadedBytes,
+              totalBytes: totalBytes || downloadedBytes,
+              percent: 100,
+            });
+            resolve({ downloadedBytes, totalBytes: totalBytes || downloadedBytes });
           });
-        }
-      });
-
-      response.on('end', () => {
-        out.end(() => {
-          sendUpdaterProgress({
-            phase: 'installing',
-            downloadedBytes,
-            totalBytes: totalBytes || downloadedBytes,
-            percent: 100,
-          });
-          resolve({ downloadedBytes, totalBytes: totalBytes || downloadedBytes });
         });
       });
-
-      response.on('error', (err) => {
-        out.destroy();
-        reject(err);
-      });
-    });
-
-    request.on('error', (err) => reject(err));
-    request.end();
-  });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr || new Error('Installer download failed');
 }
 
 function createWindow() {
