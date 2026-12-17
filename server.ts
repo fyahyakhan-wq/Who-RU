@@ -167,6 +167,59 @@ async function startServer() {
     res.json({ ok: true, rooms: rooms.size });
   });
 
+  app.get('/api/update-download', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const isAllowedOrigin =
+      /^https:\/\/github\.com\/fyahyakhan-wq\/Who-RU\//i.test(rawUrl) ||
+      /^https:\/\/raw\.githubusercontent\.com\/fyahyakhan-wq\/Who-RU\//i.test(rawUrl);
+
+    if (!isAllowedOrigin) {
+      res.status(400).json({ error: 'Invalid update asset URL' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        redirect: 'follow',
+        headers: { 'User-Agent': 'WhoRU-Updater' },
+      });
+      if (!upstream.ok || !upstream.body) {
+        res.status(upstream.status || 502).json({ error: `Upstream HTTP ${upstream.status}` });
+        return;
+      }
+
+      const contentLength = upstream.headers.get('content-length');
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentDisposition = upstream.headers.get('content-disposition');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      res.setHeader('Content-Type', contentType);
+      if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
+      res.setHeader('Cache-Control', 'no-store');
+
+      const reader = upstream.body.getReader();
+      req.on('close', () => {
+        void reader.cancel().catch(() => {});
+      });
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          res.write(Buffer.from(value));
+        }
+      }
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Update download proxy failed',
+        });
+      } else {
+        res.end();
+      }
+    }
+  });
+
   app.get('/api/network-info', (_req, res) => {
     res.json({
       lanIps: getLanAddresses(),

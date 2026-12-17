@@ -281,7 +281,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                           : updater.downloadProgress.phase === 'done'
                             ? t.updateComplete
                             : updater.downloadProgress.phase === 'error'
-                              ? updater.downloadProgress.errorMsg || t.updateError
+                              ? updater.downloadProgress.errorMsg === '__STILL_PUBLISHING__'
+                                ? t.updateStillPublishing
+                                : updater.downloadProgress.errorMsg || t.updateError
                               : t.downloadingUpdate}
                       </span>
                       <span>
@@ -1711,7 +1713,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                               : updater.downloadProgress.phase === 'done'
                                 ? t.updateComplete
                                 : updater.downloadProgress.phase === 'error'
-                                  ? updater.downloadProgress.errorMsg || t.updateError
+                                  ? updater.downloadProgress.errorMsg === '__STILL_PUBLISHING__'
+                                    ? t.updateStillPublishing
+                                    : updater.downloadProgress.errorMsg || t.updateError
                                   : t.downloadingUpdate}
                           </span>
                           <span>
