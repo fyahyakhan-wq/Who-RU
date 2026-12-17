@@ -1,9 +1,12 @@
-name: Build Windows EXE, Android APK & itch.io
+name: Build Windows EXE, Android APK & Publish Release
 
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
+
+permissions:
+  contents: write
 
 jobs:
   build-windows-exe:
@@ -26,13 +29,13 @@ jobs:
       - name: Build itch.io HTML5 bundle
         run: npm run build:itch
 
-      - name: Bundle Express + WebSocket server
-        run: npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.mjs
+      - name: Bundle minified Express + WebSocket server
+        run: npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --minify --outfile=server.mjs
 
       - name: Install Electron builder
         run: npm install -D electron electron-builder --legacy-peer-deps --no-audit --no-fund
 
-      - name: Package Windows EXE
+      - name: Package fast ASAR Windows EXE
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win --publish never
@@ -124,3 +127,46 @@ jobs:
           name: Who-RU-Android-APK
           path: Who-RU-v1.3.0-Android.apk
           if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Who-RU-Windows-EXE
+          path: artifacts-win
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Who-RU-Android-APK
+          path: artifacts-apk
+
+      - name: Download itch.io HTML5 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Who-RU-itch-HTML5
+          path: artifacts-itch
+
+      - name: Publish public GitHub Release for in-app auto-updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          (cd artifacts-itch && zip -r "../Who-RU-v${VERSION}-itch-HTML5.zip" .)
+          FILES=(artifacts-win/*.exe artifacts-apk/*.apk "Who-RU-v${VERSION}-itch-HTML5.zip" public/version.json)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Who RU v${VERSION}" \
+              --notes "Public release for Who RU v${VERSION} (Windows EXE, Android APK, itch.io HTML5)." \
+              --latest
+          fi

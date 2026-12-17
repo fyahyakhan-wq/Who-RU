@@ -116,11 +116,18 @@ async function startServer() {
     next();
   });
 
+  const resolveAppSubpath = (...parts: string[]) => {
+    const direct = path.resolve(__dirname, ...parts);
+    const unpacked = direct.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+    if (unpacked !== direct && fs.existsSync(unpacked)) return unpacked;
+    return direct;
+  };
+
   app.get('/version.json', (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    const pubVer = path.resolve(__dirname, 'public', 'version.json');
-    const distVer = path.resolve(__dirname, 'dist', 'version.json');
+    const pubVer = resolveAppSubpath('public', 'version.json');
+    const distVer = resolveAppSubpath('dist', 'version.json');
     const filePath = fs.existsSync(pubVer) ? pubVer : distVer;
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
@@ -164,6 +171,8 @@ async function startServer() {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
+    } else {
+      socket.destroy();
     }
   });
 
@@ -434,7 +443,7 @@ async function startServer() {
   }
 
   const isProd = process.env.NODE_ENV === 'production';
-  const distPath = path.resolve(__dirname, 'dist');
+  const distPath = resolveAppSubpath('dist');
 
   if (!isProd || !fs.existsSync(distPath)) {
     const { createServer: createViteServer } = await import('vite');
@@ -442,7 +451,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        hmr: process.env.DISABLE_HMR !== 'true' ? { server } : false,
+        hmr: false,
       },
       appType: 'spa',
     });

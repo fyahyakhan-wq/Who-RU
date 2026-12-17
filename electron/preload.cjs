@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('whoRuElectron', {
+  isElectron: true,
+  downloadAndInstallUpdate: (url) => ipcRenderer.invoke('updater:download-install', url),
+  onUpdateProgress: (callback) => {
+    const handler = (_event, payload) => {
+      if (typeof callback === 'function') callback(payload);
+    };
+    ipcRenderer.on('updater:progress', handler);
+    return () => ipcRenderer.removeListener('updater:progress', handler);
+  },
+});

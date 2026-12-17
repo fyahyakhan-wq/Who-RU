@@ -9,7 +9,11 @@
   "build": {
     "appId": "com.farfxgames.whoru",
     "productName": "Who RU",
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "dist/**/*",
+      "public/**/*"
+    ],
     "directories": {
       "output": "release"
     },
@@ -22,11 +26,18 @@
     ],
     "win": {
       "target": [
-        "nsis",
-        "portable"
+        "nsis"
       ],
       "icon": "public/pwa-512x512.png",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "artifactName": "Who-RU-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
     }
   },
   "scripts": {

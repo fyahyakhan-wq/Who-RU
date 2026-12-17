@@ -36,7 +36,7 @@ import { ROLES } from '../types/game';
 import { useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { useUpdateChecker } from '../hooks/useUpdateChecker';
+import { formatBytesToMb, useUpdateChecker } from '../hooks/useUpdateChecker';
 import {
   HAT_OPTIONS,
   SKIN_COLOR_OPTIONS,
@@ -121,13 +121,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
-  const [feedDraft, setFeedDraft] = useState(updater.feedUrl);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [installHint, setInstallHint] = useState<string | null>(null);
-
-  useEffect(() => {
-    setFeedDraft(updater.feedUrl);
-  }, [updater.feedUrl]);
 
   useEffect(() => {
     setServerDraft(serverBaseUrl);
@@ -218,24 +213,61 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             </div>
 
             {updater.status === 'available' && (
-              <div className="max-w-sm bg-emerald-950/90 border border-emerald-400/50 rounded-xl p-3.5 space-y-2">
+              <div className="max-w-sm bg-emerald-950/90 border border-emerald-400/50 rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
-                    <Download className="w-4 h-4 text-emerald-400" />
-                    {t.updateAvailable}
-                    {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
+                      <Download className="w-4 h-4 text-emerald-400 shrink-0" />
+                      {t.updateAvailable}
+                      {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
+                    </span>
+                    {updater.remoteInfo?.fileSizeBytes ? (
+                      <span className="block text-[11px] text-emerald-300/80 font-mono-tabular pl-6">
+                        {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                      </span>
+                    ) : null}
+                  </div>
                   <button
                     type="button"
+                    disabled={updater.downloadProgress.active}
                     onClick={() => {
                       clickSfx();
                       void updater.applyUpdate();
                     }}
-                    className="px-3 py-1 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 whitespace-nowrap"
+                    className="px-3 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
-                    {t.updateNow}
+                    {updater.downloadProgress.active ? `${updater.downloadProgress.percent}%` : t.updateNow}
                   </button>
                 </div>
+
+                {updater.downloadProgress.phase !== 'idle' && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-emerald-200">
+                      <span>
+                        {updater.downloadProgress.phase === 'installing'
+                          ? t.installingUpdate
+                          : updater.downloadProgress.phase === 'done'
+                            ? t.updateComplete
+                            : updater.downloadProgress.phase === 'error'
+                              ? updater.downloadProgress.errorMsg || t.updateError
+                              : t.downloadingUpdate}
+                      </span>
+                      <span>
+                        {updater.downloadProgress.totalBytes > 0
+                          ? `${formatBytesToMb(updater.downloadProgress.downloadedBytes) || '0 MB'} / ${formatBytesToMb(updater.downloadProgress.totalBytes)} · `
+                          : ''}
+                        {updater.downloadProgress.percent}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-[#070b12] rounded-full overflow-hidden border border-emerald-400/25">
+                      <div
+                        className="h-full bg-emerald-400 transition-all duration-150"
+                        style={{ width: `${updater.downloadProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {(settings.language === 'ur'
                   ? updater.remoteInfo?.notesUr
                   : updater.remoteInfo?.notesEn) && (
@@ -1073,34 +1105,6 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             )}
 
-            {isLobbyHost && (
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
-                  {t.selectMap}
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {MAP_LIST.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        clickSfx();
-                        onSelectMap(m.id);
-                      }}
-                      className={`px-2.5 py-2 rounded-lg border text-xs font-bold truncate ${
-                        selectedMapId === m.id
-                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
-                          : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {settings.language === 'ur' ? m.nameUr : m.nameEn}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {isLobbyHost ? (
               <button
                 onClick={() => {
@@ -1446,23 +1450,62 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 )}
 
                 {updater.status === 'available' && (
-                  <div className="p-3.5 bg-emerald-950/70 border border-emerald-400/60 rounded-lg space-y-2.5">
+                  <div className="p-3.5 bg-emerald-950/70 border border-emerald-400/60 rounded-lg space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-emerald-200">
-                        {t.updateAvailable}
-                        {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
-                      </span>
+                      <div className="space-y-0.5">
+                        <span className="block text-xs font-bold text-emerald-200">
+                          {t.updateAvailable}
+                          {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
+                        </span>
+                        {updater.remoteInfo?.fileSizeBytes ? (
+                          <span className="block text-[11px] text-emerald-300/85 font-mono-tabular">
+                            {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                          </span>
+                        ) : null}
+                      </div>
                       <button
                         type="button"
+                        disabled={updater.downloadProgress.active}
                         onClick={() => {
                           clickSfx();
                           void updater.applyUpdate();
                         }}
-                        className="px-3.5 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 whitespace-nowrap"
+                        className="px-3.5 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 disabled:opacity-60 whitespace-nowrap"
                       >
-                        {t.updateNow}
+                        {updater.downloadProgress.active
+                          ? `${updater.downloadProgress.percent}%`
+                          : t.updateNow}
                       </button>
                     </div>
+
+                    {updater.downloadProgress.phase !== 'idle' && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11px] font-mono-tabular text-emerald-200">
+                          <span>
+                            {updater.downloadProgress.phase === 'installing'
+                              ? t.installingUpdate
+                              : updater.downloadProgress.phase === 'done'
+                                ? t.updateComplete
+                                : updater.downloadProgress.phase === 'error'
+                                  ? updater.downloadProgress.errorMsg || t.updateError
+                                  : t.downloadingUpdate}
+                          </span>
+                          <span>
+                            {updater.downloadProgress.totalBytes > 0
+                              ? `${formatBytesToMb(updater.downloadProgress.downloadedBytes) || '0 MB'} / ${formatBytesToMb(updater.remoteInfo?.fileSizeBytes || updater.downloadProgress.totalBytes)} · `
+                              : ''}
+                            {updater.downloadProgress.percent}%
+                          </span>
+                        </div>
+                        <div className="w-full h-2.5 bg-[#070b12] rounded-full overflow-hidden border border-emerald-400/25">
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-150"
+                            style={{ width: `${updater.downloadProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {(settings.language === 'ur'
                       ? updater.remoteInfo?.notesUr
                       : updater.remoteInfo?.notesEn) && (
@@ -1486,30 +1529,6 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     {t.updateOffline}
                   </div>
                 )}
-
-                <div className="pt-2 border-t border-white/10 space-y-1.5">
-                  <label className="block text-[11px] text-slate-400">{t.updateFeedLabel}</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={feedDraft}
-                      onChange={(e) => setFeedDraft(e.target.value)}
-                      placeholder="/version.json or https://.../version.json"
-                      className="flex-1 px-3 py-2 bg-[#070b12] border border-white/15 rounded-lg text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clickSfx();
-                        updater.setFeedUrl(feedDraft);
-                        void updater.checkForUpdates(feedDraft);
-                      }}
-                      className="px-3 py-2 bg-[#1a2538] border border-white/15 rounded-lg text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap"
-                    >
-                      {t.saveAndCheck}
-                    </button>
-                  </div>
-                </div>
               </div>
             )}
           </div>
