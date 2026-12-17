@@ -1,8 +1,8 @@
 {
-  "version": "1.3.1",
-  "build": 131,
+  "version": "1.3.4",
+  "build": 134,
   "releasedAt": "2026-12-17",
-  "notesEn": "v1.3.1 Update: Centered Main Menu with Ocean Liner artwork, radiant 3D Sun, brighter ship lighting, and animated sea-foam ocean waves!",
-  "notesUr": "v1.3.1 Update: Center Main Menu aur naya samandari photo, chamakta 3D Suraj (Sun), roshan lights, aur lehron wala samandari pani!",
+  "notesEn": "v1.3.4 Update: Smart file-level delta updates — only modified files are downloaded instead of the entire game!",
+  "notesUr": "v1.3.4 Update: Smart file-by-file update — ab update mein sirf badli hui files download hongi, poora game nahi!",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

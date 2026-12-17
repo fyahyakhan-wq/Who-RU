@@ -123,16 +123,43 @@ async function startServer() {
     return direct;
   };
 
+  const readBuildNumber = (verFilePath: string): number => {
+    try {
+      if (!fs.existsSync(verFilePath)) return 0;
+      const parsed = JSON.parse(fs.readFileSync(verFilePath, 'utf8'));
+      return Number(parsed.build || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  const getActiveOtaDistDir = (): string | null => {
+    const otaDir = process.env.WHO_RU_OTA_DIR;
+    if (!otaDir || !fs.existsSync(path.join(otaDir, 'index.html'))) return null;
+    const bundledVer = fs.existsSync(resolveAppSubpath('dist', 'version.json'))
+      ? resolveAppSubpath('dist', 'version.json')
+      : resolveAppSubpath('public', 'version.json');
+    const otaVer = path.join(otaDir, 'version.json');
+    const bundledBuild = readBuildNumber(bundledVer);
+    const otaBuild = readBuildNumber(otaVer);
+    return otaBuild >= bundledBuild && otaBuild > 0 ? otaDir : null;
+  };
+
   app.get('/version.json', (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const otaDir = getActiveOtaDistDir();
+    if (otaDir && fs.existsSync(path.join(otaDir, 'version.json'))) {
+      res.sendFile(path.join(otaDir, 'version.json'));
+      return;
+    }
     const pubVer = resolveAppSubpath('public', 'version.json');
     const distVer = resolveAppSubpath('dist', 'version.json');
     const filePath = fs.existsSync(pubVer) ? pubVer : distVer;
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '1.3.1', build: 131 });
+      res.json({ version: '1.3.4', build: 134 });
     }
   });
 
@@ -457,9 +484,30 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.use((req, res, next) => {
+      const otaDir = getActiveOtaDistDir();
+      if (!otaDir) return next();
+      const rel = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
+      if (rel.startsWith('api/')) return next();
+      const candidate = path.resolve(otaDir, rel);
+      if (!candidate.startsWith(path.resolve(otaDir))) return next();
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        if (rel === 'index.html' || rel === 'patch-manifest.json' || rel === 'version.json') {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+        res.sendFile(candidate);
+        return;
+      }
+      next();
+    });
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const otaDir = getActiveOtaDistDir();
+      const targetIndex = otaDir && fs.existsSync(path.join(otaDir, 'index.html'))
+        ? path.join(otaDir, 'index.html')
+        : path.join(distPath, 'index.html');
+      res.sendFile(targetIndex);
     });
   }
 

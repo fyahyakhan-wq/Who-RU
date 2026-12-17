@@ -54,6 +54,13 @@ jobs:
           path: dist-itch/
           if-no-files-found: error
 
+      - name: Upload OTA Delta Dist Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Who-RU-OTA-Dist
+          path: dist/
+          if-no-files-found: error
+
   build-android-apk:
     runs-on: ubuntu-latest
     steps:
@@ -119,13 +126,15 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Prepare APK artifact
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Who-RU-v1.3.1-Android.apk
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          cp android/app/build/outputs/apk/debug/app-debug.apk "Who-RU-v${VERSION}-Android.apk"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: Who-RU-Android-APK
-          path: Who-RU-v1.3.1-Android.apk
+          path: Who-RU-v*-Android.apk
           if-no-files-found: error
 
   publish-release:
@@ -153,20 +162,32 @@ jobs:
           name: Who-RU-itch-HTML5
           path: artifacts-itch
 
-      - name: Publish public GitHub Release for in-app auto-updater
+      - name: Download OTA Delta Dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Who-RU-OTA-Dist
+          path: artifacts-ota
+
+      - name: Publish OTA changed-files branch & GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           TAG="v${VERSION}"
+          git -C artifacts-ota init -b ota-patch
+          git -C artifacts-ota config user.name "github-actions[bot]"
+          git -C artifacts-ota config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C artifacts-ota add -A
+          git -C artifacts-ota commit -m "OTA delta patch files v${VERSION}"
+          git -C artifacts-ota push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:ota-patch
           (cd artifacts-itch && zip -r "../Who-RU-v${VERSION}-itch-HTML5.zip" .)
-          FILES=(artifacts-win/*.exe artifacts-apk/*.apk "Who-RU-v${VERSION}-itch-HTML5.zip" public/version.json)
+          FILES=(artifacts-win/*.exe artifacts-apk/*.apk "Who-RU-v${VERSION}-itch-HTML5.zip" public/version.json artifacts-ota/patch-manifest.json)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" --latest
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Who RU v${VERSION}" \
-              --notes "Public release for Who RU v${VERSION} (Windows EXE, Android APK, itch.io HTML5)." \
+              --notes "Public release for Who RU v${VERSION} (Windows EXE, Android APK, itch.io HTML5, Changed-Files-Only OTA)." \
               --latest
           fi

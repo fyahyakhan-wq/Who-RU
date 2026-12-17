@@ -2,6 +2,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('whoRuElectron', {
   isElectron: true,
+  inspectDeltaUpdate: (manifestUrl) =>
+    ipcRenderer.invoke('updater:inspect-delta', manifestUrl),
+  applyDeltaUpdate: (manifestUrl, rawBaseUrl) =>
+    ipcRenderer.invoke('updater:apply-delta', manifestUrl, rawBaseUrl),
   downloadAndInstallUpdate: (url) => ipcRenderer.invoke('updater:download-install', url),
   onUpdateProgress: (callback) => {
     const handler = (_event, payload) => {

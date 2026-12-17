@@ -6,6 +6,8 @@ import {
   GITHUB_DOWNLOADS_URL,
   GITHUB_LATEST_RELEASE_API,
   LOCAL_VERSION_URL,
+  OTA_PATCH_BASE_URL,
+  OTA_PATCH_MANIFEST_URL,
 } from '../version';
 
 export interface RemoteVersionInfo {
@@ -18,6 +20,9 @@ export interface RemoteVersionInfo {
   directBinaryUrl?: string;
   assetName?: string;
   fileSizeBytes?: number;
+  changedFilesCount?: number;
+  totalFilesCount?: number;
+  isDeltaPatch?: boolean;
 }
 
 export type UpdateStatus = 'idle' | 'checking' | 'up_to_date' | 'available' | 'error' | 'offline';
@@ -31,12 +36,48 @@ export interface UpdateDownloadProgress {
   errorMsg?: string;
 }
 
+interface PatchManifestFile {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+interface PatchManifest {
+  version: string;
+  build: number;
+  totalBytes: number;
+  files: PatchManifestFile[];
+}
+
+interface WebDeltaPlan {
+  remoteManifest: PatchManifest;
+  changedFiles: PatchManifestFile[];
+  deltaBytes: number;
+  totalBytes: number;
+  totalFiles: number;
+}
+
+interface ElectronDeltaInspection {
+  ok: boolean;
+  version: string;
+  build: number;
+  changedCount: number;
+  totalFiles: number;
+  deltaBytes: number;
+  totalBytes: number;
+}
+
 interface ElectronUpdaterBridge {
   isElectron?: boolean;
+  inspectDeltaUpdate?: (manifestUrl: string) => Promise<ElectronDeltaInspection>;
+  applyDeltaUpdate?: (
+    manifestUrl: string,
+    rawBaseUrl: string,
+  ) => Promise<{ ok: boolean; changedCount: number; deltaBytes: number }>;
   downloadAndInstallUpdate: (url: string) => Promise<{ ok: boolean }>;
   onUpdateProgress: (
     cb: (payload: {
-      phase?: 'downloading' | 'installing' | 'error';
+      phase?: 'downloading' | 'installing' | 'done' | 'error';
       downloadedBytes?: number;
       totalBytes?: number;
       percent?: number;
@@ -44,6 +85,9 @@ interface ElectronUpdaterBridge {
     }) => void,
   ) => () => void;
 }
+
+const OTA_CACHE_NAME = 'whoru-ota-patch-v1';
+const OTA_MANIFEST_STORAGE_KEY = 'whoru_ota_manifest_v1';
 
 function getElectronBridge(): ElectronUpdaterBridge | null {
   if (typeof window === 'undefined') return null;
@@ -67,7 +111,11 @@ function isAndroidPlatform(): boolean {
 }
 
 export function formatBytesToMb(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
+  if (bytes === undefined || bytes === null || bytes < 0) return '';
+  if (bytes === 0) return '0 KB';
+  if (bytes < 100 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
   const mb = bytes / (1024 * 1024);
   return `${mb >= 10 ? mb.toFixed(1) : mb.toFixed(2)} MB`;
 }
@@ -85,11 +133,50 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function getMimeType(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'application/javascript; charset=utf-8';
+  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.ico')) return 'image/x-icon';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  return 'application/octet-stream';
+}
+
+async function sha256HexBrowser(buf: ArrayBuffer): Promise<string | null> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) return null;
+  const digest = await window.crypto.subtle.digest('SHA-256', buf);
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+async function fetchJsonNoStore<T>(url: string): Promise<T | null> {
+  try {
+    const sep = url.includes('?') ? '&' : '?';
+    const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchJsonManifest(url: string): Promise<RemoteVersionInfo | null> {
-  const sep = url.includes('?') ? '&' : '?';
-  const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) return null;
-  const data = (await res.json()) as Partial<RemoteVersionInfo>;
+  const data = await fetchJsonNoStore<Partial<RemoteVersionInfo>>(url);
+  if (!data) return null;
   return {
     version: String(data.version || APP_VERSION).replace(/^v/i, ''),
     build: Number(data.build || 0),
@@ -147,6 +234,101 @@ async function fetchLatestGitHubRelease(): Promise<RemoteVersionInfo | null> {
   };
 }
 
+function getStoredOtaManifest(): PatchManifest | null {
+  try {
+    const raw = window.localStorage.getItem(OTA_MANIFEST_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PatchManifest;
+    if (!parsed || !Array.isArray(parsed.files)) return null;
+    if (Number(parsed.build || 0) < APP_BUILD) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function inspectWebDeltaPlan(): Promise<WebDeltaPlan | null> {
+  const remoteManifest = await fetchJsonNoStore<PatchManifest>(OTA_PATCH_MANIFEST_URL);
+  if (!remoteManifest || !Array.isArray(remoteManifest.files) || remoteManifest.files.length === 0) {
+    return null;
+  }
+
+  let localManifest = getStoredOtaManifest();
+  if (!localManifest) {
+    const bundledManifest = await fetchJsonNoStore<PatchManifest>('/patch-manifest.json');
+    if (bundledManifest && Array.isArray(bundledManifest.files)) {
+      localManifest = bundledManifest;
+    }
+  }
+
+  const localHashes = new Map<string, string>();
+  if (localManifest) {
+    for (const f of localManifest.files) {
+      if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') {
+        localHashes.set(f.path, f.sha256);
+      }
+    }
+  }
+
+  const changedFiles = remoteManifest.files.filter((item) => {
+    if (!item || typeof item.path !== 'string' || item.path.includes('..')) return false;
+    const existingHash = localHashes.get(item.path);
+    return !existingHash || existingHash !== item.sha256;
+  });
+
+  const deltaBytes = changedFiles.reduce((sum, f) => sum + Number(f.size || 0), 0);
+  const totalBytes = Number(remoteManifest.totalBytes || 0);
+
+  return {
+    remoteManifest,
+    changedFiles,
+    deltaBytes,
+    totalBytes,
+    totalFiles: remoteManifest.files.length,
+  };
+}
+
+async function ensureOtaServiceWorkerActive(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  try {
+    let reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) {
+      reg = await navigator.serviceWorker
+        .register('/sw.js')
+        .catch(() => navigator.serviceWorker.register('/ota-hook.js'));
+    }
+    if (!reg) return false;
+
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+
+    if (reg.active) {
+      return true;
+    }
+
+    const installing = reg.installing;
+    if (installing) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 2200);
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'activated' || installing.state === 'redundant') {
+            window.clearTimeout(timer);
+            resolve();
+          }
+        });
+      });
+    }
+
+    const refreshed = await navigator.serviceWorker.getRegistration();
+    return Boolean(refreshed?.active || navigator.serviceWorker.controller);
+  } catch {
+    return false;
+  }
+}
+
 const INITIAL_PROGRESS: UpdateDownloadProgress = {
   active: false,
   phase: 'idle',
@@ -165,7 +347,28 @@ export function useUpdateChecker() {
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress>(INITIAL_PROGRESS);
 
-  // Listen to native Electron download progress events
+  // Purge stale OTA cache if a newly installed binary (APK/EXE/Web) already equals or exceeds cached OTA build
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(OTA_MANIFEST_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { build?: number };
+        if (Number(parsed?.build || 0) <= APP_BUILD) {
+          window.localStorage.removeItem(OTA_MANIFEST_STORAGE_KEY);
+          if ('caches' in window) {
+            void caches.delete(OTA_CACHE_NAME);
+          }
+          if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_OTA_PATCH' });
+          }
+        }
+      }
+    } catch {
+      // ignore storage cleanup errors
+    }
+  }, []);
+
+  // Listen to native Electron download/delta progress events
   useEffect(() => {
     const bridge = getElectronBridge();
     if (!bridge) return;
@@ -231,7 +434,7 @@ export function useUpdateChecker() {
         }
       }
 
-      // Attach binary size & direct asset download URL from GitHub Release if available
+      // Attach binary size & direct asset download URL from GitHub Release as fallback
       if (relManifest && compareSemver(relManifest.version, best.version) >= 0) {
         best = {
           ...best,
@@ -244,6 +447,51 @@ export function useUpdateChecker() {
 
       const isNewer =
         compareSemver(best.version, APP_VERSION) > 0 || best.build > APP_BUILD;
+
+      // Inspect changed-files-only delta size when an update is available
+      if (isNewer) {
+        const electronBridge = getElectronBridge();
+        if (electronBridge?.inspectDeltaUpdate) {
+          try {
+            const delta = await electronBridge.inspectDeltaUpdate(OTA_PATCH_MANIFEST_URL);
+            const deltaMatchesTarget =
+              delta.ok &&
+              delta.totalFiles > 0 &&
+              (compareSemver(delta.version, best.version) >= 0 || delta.build >= best.build);
+            if (deltaMatchesTarget) {
+              best = {
+                ...best,
+                fileSizeBytes: delta.deltaBytes,
+                changedFilesCount: delta.changedCount,
+                totalFilesCount: delta.totalFiles,
+                isDeltaPatch: true,
+              };
+            }
+          } catch {
+            // Keep release fallback size if delta manifest not yet available
+          }
+        } else {
+          try {
+            const delta = await inspectWebDeltaPlan();
+            const deltaMatchesTarget =
+              delta &&
+              delta.totalFiles > 0 &&
+              (compareSemver(delta.remoteManifest.version, best.version) >= 0 ||
+                Number(delta.remoteManifest.build || 0) >= best.build);
+            if (delta && deltaMatchesTarget) {
+              best = {
+                ...best,
+                fileSizeBytes: delta.deltaBytes,
+                changedFilesCount: delta.changedFiles.length,
+                totalFilesCount: delta.totalFiles,
+                isDeltaPatch: true,
+              };
+            }
+          } catch {
+            // Keep release fallback size
+          }
+        }
+      }
 
       setLastCheckedAt(Date.now());
       setRemoteInfo({
@@ -342,32 +590,167 @@ export function useUpdateChecker() {
     const electronBridge = getElectronBridge();
     const binaryUrl = remoteInfo?.directBinaryUrl;
 
-    // 1. Electron Windows EXE: native in-app download with real MB & % progress + silent install
-    if (electronBridge && binaryUrl) {
-      setDownloadProgress({
-        active: true,
-        phase: 'downloading',
-        downloadedBytes: 0,
-        totalBytes: remoteInfo?.fileSizeBytes || 0,
-        percent: 0,
-      });
-      try {
-        await electronBridge.downloadAndInstallUpdate(binaryUrl);
-        return;
-      } catch (err) {
+    // 1. Electron Windows EXE: download ONLY changed files via SHA-256 delta plan and hot-reload!
+    if (electronBridge) {
+      if (electronBridge.applyDeltaUpdate) {
         setDownloadProgress({
-          active: false,
-          phase: 'error',
+          active: true,
+          phase: 'downloading',
           downloadedBytes: 0,
           totalBytes: remoteInfo?.fileSizeBytes || 0,
           percent: 0,
-          errorMsg: err instanceof Error ? err.message : 'Download failed',
         });
-        return;
+        try {
+          await electronBridge.applyDeltaUpdate(OTA_PATCH_MANIFEST_URL, OTA_PATCH_BASE_URL);
+          return;
+        } catch (deltaErr) {
+          if (!binaryUrl) {
+            setDownloadProgress({
+              active: false,
+              phase: 'error',
+              downloadedBytes: 0,
+              totalBytes: remoteInfo?.fileSizeBytes || 0,
+              percent: 0,
+              errorMsg: deltaErr instanceof Error ? deltaErr.message : 'Delta update failed',
+            });
+            return;
+          }
+        }
+      }
+
+      if (binaryUrl) {
+        setDownloadProgress({
+          active: true,
+          phase: 'downloading',
+          downloadedBytes: 0,
+          totalBytes: remoteInfo?.fileSizeBytes || 0,
+          percent: 0,
+        });
+        try {
+          await electronBridge.downloadAndInstallUpdate(binaryUrl);
+          return;
+        } catch (err) {
+          setDownloadProgress({
+            active: false,
+            phase: 'error',
+            downloadedBytes: 0,
+            totalBytes: remoteInfo?.fileSizeBytes || 0,
+            percent: 0,
+            errorMsg: err instanceof Error ? err.message : 'Download failed',
+          });
+          return;
+        }
       }
     }
 
-    // 2. Direct binary URL in APK / Browser: stream-download in-app with live MB & % progress bar
+    // 2. Android APK / Web / PWA: download ONLY changed files into CacheStorage + reload via SW interceptor
+    if (typeof window !== 'undefined' && 'caches' in window && 'serviceWorker' in navigator) {
+      try {
+        const plan = await inspectWebDeltaPlan();
+        const matchesRemote =
+          plan &&
+          plan.totalFiles > 0 &&
+          (!remoteInfo ||
+            compareSemver(plan.remoteManifest.version, remoteInfo.version) >= 0 ||
+            Number(plan.remoteManifest.build || 0) >= remoteInfo.build);
+
+        if (plan && matchesRemote) {
+          const swReady = await ensureOtaServiceWorkerActive();
+          if (swReady) {
+            const totalBytes = Math.max(1, plan.deltaBytes);
+            let downloadedBytes = 0;
+
+            setDownloadProgress({
+              active: true,
+              phase: 'downloading',
+              downloadedBytes: 0,
+              totalBytes: plan.deltaBytes,
+              percent: 0,
+            });
+
+            const otaCache = await caches.open(OTA_CACHE_NAME);
+            const cleanBase = OTA_PATCH_BASE_URL.replace(/\/+$/, '');
+            const validUrls = new Set(
+              plan.remoteManifest.files.map((f) =>
+                new URL(`/${f.path.replace(/^\/+/, '')}`, window.location.origin).toString(),
+              ),
+            );
+
+            for (const file of plan.changedFiles) {
+              const cleanPath = file.path.replace(/^\/+/, '');
+              const url = `${cleanBase}/${cleanPath}?v=${encodeURIComponent(
+                plan.remoteManifest.version || String(Date.now()),
+              )}`;
+              const res = await fetch(url, { cache: 'no-store' });
+              if (!res.ok) {
+                throw new Error(`HTTP ${res.status} on ${cleanPath}`);
+              }
+
+              const buf = await res.arrayBuffer();
+              if (file.sha256) {
+                const hex = await sha256HexBrowser(buf);
+                if (hex && hex !== file.sha256) {
+                  throw new Error(`Checksum mismatch on ${cleanPath}`);
+                }
+              }
+
+              const targetUrl = new URL(`/${cleanPath}`, window.location.origin).toString();
+              await otaCache.put(
+                targetUrl,
+                new Response(buf, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': getMimeType(cleanPath),
+                    'Cache-Control': 'no-store',
+                  },
+                }),
+              );
+
+              downloadedBytes += buf.byteLength;
+              const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
+              setDownloadProgress({
+                active: true,
+                phase: 'downloading',
+                downloadedBytes,
+                totalBytes: plan.deltaBytes || downloadedBytes,
+                percent,
+              });
+            }
+
+            // Prune files deleted in newer version from OTA cache
+            const existingKeys = await otaCache.keys();
+            await Promise.all(
+              existingKeys
+                .filter((req) => !validUrls.has(req.url))
+                .map((req) => otaCache.delete(req)),
+            );
+
+            window.localStorage.setItem(
+              OTA_MANIFEST_STORAGE_KEY,
+              JSON.stringify(plan.remoteManifest),
+            );
+
+            setDownloadProgress({
+              active: true,
+              phase: 'installing',
+              downloadedBytes: plan.deltaBytes,
+              totalBytes: plan.deltaBytes,
+              percent: 100,
+            });
+
+            window.setTimeout(() => {
+              window.location.reload();
+            }, 450);
+            return;
+          }
+        }
+      } catch {
+        // Fall back cleanly to binary download / release page if delta fails
+        setDownloadProgress(INITIAL_PROGRESS);
+      }
+    }
+
+    // 3. Fallback direct binary URL in APK / Browser
     if (binaryUrl && /^https?:\/\//i.test(binaryUrl)) {
       const knownTotal = remoteInfo?.fileSizeBytes || 0;
       setDownloadProgress({
@@ -431,7 +814,7 @@ export function useUpdateChecker() {
       setDownloadProgress(INITIAL_PROGRESS);
     }
 
-    // 3. Fallback link if Release binary hasn't been attached yet on GitHub
+    // 4. Fallback link if Release binary hasn't been attached yet on GitHub
     const isRemoteNewer =
       remoteInfo &&
       (compareSemver(remoteInfo.version, APP_VERSION) > 0 || remoteInfo.build > APP_BUILD);
@@ -447,7 +830,7 @@ export function useUpdateChecker() {
       return;
     }
 
-    // 4. PWA Service Worker reload
+    // 5. PWA Service Worker reload
     try {
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
@@ -464,10 +847,6 @@ export function useUpdateChecker() {
           window.setTimeout(finishReload, 1200);
           return;
         }
-      }
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
       }
     } catch {
       // ignore cleanup errors

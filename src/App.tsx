@@ -35,6 +35,8 @@ import { TaskMiniGameModal } from './components/TaskMiniGameModal';
 import { MeetingModal } from './components/MeetingModal';
 import { GameHud } from './components/GameHud';
 import { voiceChat } from './engine/voiceChat';
+import { globalOnlineClient } from './engine/globalOnlineClient';
+import { TRANSLATIONS } from './i18n/translations';
 import {
   getMobileLanIps,
   isMobileNativeHostAvailable,
@@ -154,11 +156,19 @@ export default function App() {
   const [meetingChat, setMeetingChat] = useState<ChatMessage[]>([]);
   const [gameOver, setGameOver] = useState<GameOverSummary | null>(null);
 
-  // Multiplayer WebSocket, Hotspot Custom Server & Voice Chat State
+  // Multiplayer WebSocket (LAN/Hotspot), Global Cloud Relay & Voice Chat State
   const wsRef = useRef<WebSocket | null>(null);
   const wsConnectPromiseRef = useRef<Promise<WebSocket> | null>(null);
   const wsPendingQueueRef = useRef<string[]>([]);
   const wsClientIdRef = useRef<string>('');
+  const activeTransportRef = useRef<'lan' | 'online'>('lan');
+  const [activeTransport, setActiveTransport] = useState<'lan' | 'online'>('lan');
+  const [isOnlineNet, setIsOnlineNet] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [globalCloudReady, setGlobalCloudReady] = useState<boolean>(false);
+  const [globalConnecting, setGlobalConnecting] = useState<boolean>(false);
+  const [globalRooms, setGlobalRooms] = useState<PublicRoomSummary[]>([]);
   const [serverBaseUrl, setServerBaseUrl] = useState('');
   const [lanIps, setLanIps] = useState<string[]>([]);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
@@ -170,6 +180,7 @@ export default function App() {
   const [micEnabled, setMicEnabled] = useState(false);
   const [speakingIds, setSpeakingIds] = useState<string[]>([]);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const inboundHandlerRef = useRef<(msg: Record<string, unknown>) => void>(() => {});
 
   const getApiOrigin = useCallback((customUrl: string) => {
     const trimmed = customUrl.trim().replace(/\/+$/, '');
@@ -180,6 +191,25 @@ export default function App() {
 
   const fetchRoomsAndLan = useCallback(async (overrideUrl?: string) => {
     const targetUrl = overrideUrl !== undefined ? overrideUrl : serverBaseUrl;
+
+    // 1. Refresh Global Online Rooms (ONLY if internet is online)
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOnlineNet(false);
+      setGlobalCloudReady(false);
+      setGlobalRooms([]);
+    } else {
+      setIsOnlineNet(true);
+      void globalOnlineClient
+        .refreshGlobalRooms((rooms) => {
+          setGlobalRooms(rooms);
+        })
+        .then((res) => {
+          setGlobalCloudReady(res.ok);
+          if (!res.ok) setGlobalRooms([]);
+        });
+    }
+
+    // 2. Refresh LAN / Hotspot IPs & Local Rooms
     if (!targetUrl.trim() && isMobileNativeHostAvailable()) {
       const ips = await getMobileLanIps();
       setLanIps(ips);
@@ -199,7 +229,6 @@ export default function App() {
         const rData = await roomRes.json();
         setPublicRooms(rData.rooms || []);
       }
-      setLobbyError(null);
     } catch {
       if (targetUrl.trim()) {
         setLobbyError(
@@ -208,6 +237,35 @@ export default function App() {
       }
     }
   }, [getApiOrigin, serverBaseUrl]);
+
+  // Watch browser/device internet online/offline events
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnlineNet(true);
+      if (phase === 'multiplayer_hub') {
+        void fetchRoomsAndLan();
+      }
+    };
+    const onOffline = () => {
+      setIsOnlineNet(false);
+      setGlobalCloudReady(false);
+      setGlobalRooms([]);
+      globalOnlineClient.stopDirectoryWatch();
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [phase, fetchRoomsAndLan]);
+
+  // Stop global room directory socket when leaving multiplayer hub
+  useEffect(() => {
+    if (phase !== 'multiplayer_hub') {
+      globalOnlineClient.stopDirectoryWatch();
+    }
+  }, [phase]);
 
   const ensureWebSocket = useCallback((overrideUrl?: string): Promise<WebSocket> => {
     if (!overrideUrl && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -261,110 +319,7 @@ export default function App() {
         } catch {
           return;
         }
-        const type = String(msg.type || '');
-        if (type === 'welcome') {
-          wsClientIdRef.current = String(msg.clientId || '');
-        } else if (type === 'room:joined') {
-          setLobbyError(null);
-          setLobbyCode(String(msg.code));
-          wsClientIdRef.current = String(msg.clientId);
-          setLobbyHostId(String(msg.hostId));
-          const list = (msg.players as LobbyPlayer[]) || [];
-          setLobbyPlayers(list);
-          voiceChat.syncPeers(
-            list.map((p) => p.id),
-            wsClientIdRef.current,
-          );
-          setLobbyChat([]);
-          setPhase('lobby');
-        } else if (type === 'room:players') {
-          setLobbyHostId(String(msg.hostId));
-          const list = (msg.players as LobbyPlayer[]) || [];
-          setLobbyPlayers(list);
-          voiceChat.syncPeers(
-            list.map((p) => p.id),
-            wsClientIdRef.current,
-          );
-        } else if (type === 'room:error') {
-          setLobbyError(String(msg.message || 'Unable to join room.'));
-        } else if (type === 'room:chat') {
-          const chatMsg = msg.message as ChatMessage;
-          setLobbyChat((prev) => [...prev.slice(-40), chatMsg]);
-          setMeetingChat((prev) => [...prev.slice(-40), chatMsg]);
-        } else if (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') {
-          void voiceChat.handleSignal(msg);
-        } else if (type === 'rtc:mic_state') {
-          const pid = String(msg.id || '');
-          const enabled = Boolean(msg.micEnabled);
-          setLobbyPlayers((prev) =>
-            prev.map((lp) => (lp.id === pid ? { ...lp, micEnabled: enabled } : lp)),
-          );
-        } else if (type === 'rtc:speaking') {
-          const pid = String(msg.id || '');
-          const speaking = Boolean(msg.speaking);
-          setSpeakingIds((prev) => {
-            if (speaking) return prev.includes(pid) ? prev : [...prev, pid];
-            return prev.filter((id) => id !== pid);
-          });
-        } else if (type === 'match:started') {
-          const assignments = msg.assignments as Array<{
-            id: string;
-            name: string;
-            color: string;
-            colorName: string;
-            hatId?: HatId;
-            visorId?: VisorId;
-            isBot: boolean;
-            role: RoleId;
-            team: 'crewmate' | 'imposter';
-            seatIndex: number;
-          }>;
-          const mapId = (msg.mapId as MapId) || 'sovereign';
-          bootMatchFromAssignments(assignments, true, mapId);
-        } else if (type === 'player:moved') {
-          const pid = String(msg.id);
-          const p = playersRef.current.find((pl) => pl.id === pid);
-          if (p) {
-            p.x = Number(msg.x || 0);
-            p.y = Number(msg.y || 0);
-            p.z = Number(msg.z || 0);
-            p.yaw = Number(msg.yaw || 0);
-            p.speed = Number(msg.speed || 0);
-            p.disguisedAsId = typeof msg.disguisedAsId === 'string' ? msg.disguisedAsId : null;
-          }
-        } else if (type === 'game:kill') {
-          const killerId = String(msg.killerId);
-          const targetId = String(msg.targetId);
-          applyKill(killerId, targetId, false);
-        } else if (type === 'game:task') {
-          const taskId = String(msg.taskId);
-          const t = tasksRef.current.find((tk) => tk.id === taskId);
-          if (t) t.completed = true;
-          setHudTick((v) => v + 1);
-          checkVictory();
-        } else if (type === 'game:sabotage') {
-          const sabType = msg.sabotageType as SabotageType;
-          const fixId = typeof msg.fixId === 'string' ? msg.fixId : undefined;
-          if (fixId) {
-            applyFixSabotage(fixId, false);
-          } else {
-            applySabotage(sabType, false);
-          }
-        } else if (type === 'game:shield') {
-          const targetId = String(msg.targetId);
-          const tp = playersRef.current.find((p) => p.id === targetId);
-          if (tp) tp.shielded = true;
-        } else if (type === 'game:report' || type === 'game:emergency') {
-          const callerId = String(msg.callerId);
-          const bodyId = typeof msg.bodyId === 'string' ? msg.bodyId : undefined;
-          startMeeting(callerId, bodyId ? 'body' : 'emergency', bodyId, false);
-        } else if (type === 'game:vote') {
-          const voterId = String(msg.voterId);
-          const targetId = String(msg.targetId) as string | 'skip';
-          setMeeting((prev) =>
-            prev ? { ...prev, votes: { ...prev.votes, [voterId]: targetId } } : prev,
-          );
-        }
+        inboundHandlerRef.current(msg);
       };
     });
 
@@ -373,6 +328,10 @@ export default function App() {
   }, [getApiOrigin, serverBaseUrl]);
 
   const safeSendWs = useCallback((payload: unknown) => {
+    if (activeTransportRef.current === 'online') {
+      globalOnlineClient.send(payload as Record<string, unknown>);
+      return;
+    }
     const serialized = JSON.stringify(payload);
     const ws = wsRef.current;
     if (!ws) return;
@@ -554,10 +513,51 @@ export default function App() {
 
   const handleCreateRoom = useCallback(
     async (mode: 'lan' | 'online') => {
+      const tr = TRANSLATIONS[settings.language];
+      if (mode === 'online') {
+        // Strict Offline Guard: NEVER create a fake room on localhost:3000 when internet is off!
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setIsOnlineNet(false);
+          setGlobalCloudReady(false);
+          setLobbyError(tr.offlineOnlineError);
+          return;
+        }
+        try {
+          setLobbyError(null);
+          setGlobalConnecting(true);
+          if (wsRef.current) {
+            wsRef.current.close();
+            wsRef.current = null;
+          }
+          activeTransportRef.current = 'online';
+          setActiveTransport('online');
+          await globalOnlineClient.createOnlineRoom(
+            {
+              name: settings.playerName || 'Sailor',
+              color: profile.skinColor,
+              hatId: profile.hatId,
+              visorId: profile.visorId,
+            },
+            selectedMapId,
+          );
+          setGlobalCloudReady(true);
+        } catch {
+          setGlobalCloudReady(false);
+          setLobbyError(tr.offlineOnlineError);
+        } finally {
+          setGlobalConnecting(false);
+        }
+        return;
+      }
+
+      // LAN / Hotspot mode
       try {
         setLobbyError(null);
+        globalOnlineClient.leaveOnlineRoom();
+        activeTransportRef.current = 'lan';
+        setActiveTransport('lan');
         let targetBase: string | undefined;
-        if (isMobileNativeHostAvailable() && (mode === 'lan' || !serverBaseUrl.trim())) {
+        if (isMobileNativeHostAvailable() && !serverBaseUrl.trim()) {
           const started = await startMobileLanHost(3000);
           if (started) {
             targetBase = started.baseUrl;
@@ -572,19 +572,66 @@ export default function App() {
           color: profile.skinColor,
           hatId: profile.hatId,
           visorId: profile.visorId,
-          mode,
+          mode: 'lan',
         });
       } catch {
-        setLobbyError('Could not connect to game server.');
+        setLobbyError('Could not start LAN / Hotspot server.');
       }
     },
-    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName, profile.skinColor, profile.hatId, profile.visorId],
+    [
+      ensureWebSocket,
+      safeSendWs,
+      serverBaseUrl,
+      settings.language,
+      settings.playerName,
+      profile.skinColor,
+      profile.hatId,
+      profile.visorId,
+      selectedMapId,
+    ],
   );
 
   const handleJoinRoom = useCallback(
-    async (code: string) => {
+    async (code: string, targetMode: 'lan' | 'online' = 'online') => {
+      const tr = TRANSLATIONS[settings.language];
+      if (targetMode === 'online') {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setIsOnlineNet(false);
+          setGlobalCloudReady(false);
+          setLobbyError(tr.offlineOnlineError);
+          return;
+        }
+        try {
+          setLobbyError(null);
+          setGlobalConnecting(true);
+          if (wsRef.current) {
+            wsRef.current.close();
+            wsRef.current = null;
+          }
+          activeTransportRef.current = 'online';
+          setActiveTransport('online');
+          await globalOnlineClient.joinOnlineRoom(code, {
+            name: settings.playerName || 'Sailor',
+            color: profile.skinColor,
+            hatId: profile.hatId,
+            visorId: profile.visorId,
+          });
+          setGlobalCloudReady(true);
+        } catch {
+          setGlobalCloudReady(false);
+          setLobbyError(tr.offlineOnlineError);
+        } finally {
+          setGlobalConnecting(false);
+        }
+        return;
+      }
+
+      // LAN / Hotspot join
       try {
         setLobbyError(null);
+        globalOnlineClient.leaveOnlineRoom();
+        activeTransportRef.current = 'lan';
+        setActiveTransport('lan');
         if (isMobileNativeHostAvailable() && !serverBaseUrl.trim()) {
           setLobbyError('Enter Host Hotspot IP (e.g. 192.168.43.1:3000) and tap Connect first.');
           return;
@@ -599,16 +646,29 @@ export default function App() {
           visorId: profile.visorId,
         });
       } catch {
-        setLobbyError('Could not connect to game server.');
+        setLobbyError('Could not connect to LAN game server.');
       }
     },
-    [ensureWebSocket, safeSendWs, serverBaseUrl, settings.playerName, profile.skinColor, profile.hatId, profile.visorId],
+    [
+      ensureWebSocket,
+      safeSendWs,
+      serverBaseUrl,
+      settings.language,
+      settings.playerName,
+      profile.skinColor,
+      profile.hatId,
+      profile.visorId,
+    ],
   );
 
   const handleLeaveRoom = useCallback(() => {
     voiceChat.leaveAll();
     setSpeakingIds([]);
-    safeSendWs({ type: 'room:leave' });
+    if (activeTransportRef.current === 'online') {
+      globalOnlineClient.leaveOnlineRoom();
+    } else {
+      safeSendWs({ type: 'room:leave' });
+    }
     setLobbyCode(null);
     setLobbyPlayers([]);
     setPhase('multiplayer_hub');
@@ -680,22 +740,13 @@ export default function App() {
     const players = playersRef.current;
     const aliveCrew = players.filter((p) => p.alive && p.team === 'crewmate').length;
     const aliveImp = players.filter((p) => p.alive && p.team === 'imposter').length;
-    const allTasksDone =
-      tasksRef.current.length > 0 && tasksRef.current.every((tk) => tk.completed);
     const mapNameEn = getMapDefinition(activeMapIdRef.current).nameEn;
 
     if (aliveImp === 0) {
       finalizeGameOver({
         winner: 'crewmate',
-        reasonEn: 'All Imposters were exposed and tossed overboard!',
-        reasonUr: 'Sare Imposters pakre gaye aur jahaz mehfooz ho gaya!',
-        players: [...players],
-      });
-    } else if (allTasksDone) {
-      finalizeGameOver({
-        winner: 'crewmate',
-        reasonEn: `All vessel systems calibrated — the ${mapNameEn} reached safe harbor!`,
-        reasonUr: 'Jahaz ke sare kaam mukammal ho gaye — Crewmates jeet gaye!',
+        reasonEn: 'All Imposters were voted out and eliminated!',
+        reasonUr: 'Sare Imposters vote se pakre gaye aur jahaz se bahar kar diye gaye!',
         players: [...players],
       });
     } else if (aliveImp >= aliveCrew) {
@@ -838,6 +889,122 @@ export default function App() {
     },
     [safeSendWs],
   );
+
+  // Unified LAN + Global Online inbound event dispatcher
+  useEffect(() => {
+    const handler = (msg: Record<string, unknown>) => {
+      const type = String(msg.type || '');
+      if (type === 'welcome') {
+        wsClientIdRef.current = String(msg.clientId || '');
+      } else if (type === 'room:joined') {
+        setLobbyError(null);
+        setLobbyCode(String(msg.code));
+        wsClientIdRef.current = String(msg.clientId);
+        setLobbyHostId(String(msg.hostId));
+        const list = (msg.players as LobbyPlayer[]) || [];
+        setLobbyPlayers(list);
+        voiceChat.syncPeers(
+          list.map((p) => p.id),
+          wsClientIdRef.current,
+        );
+        setLobbyChat([]);
+        setPhase('lobby');
+      } else if (type === 'room:players') {
+        setLobbyHostId(String(msg.hostId));
+        const list = (msg.players as LobbyPlayer[]) || [];
+        setLobbyPlayers(list);
+        voiceChat.syncPeers(
+          list.map((p) => p.id),
+          wsClientIdRef.current,
+        );
+      } else if (type === 'room:error') {
+        setLobbyError(String(msg.message || 'Unable to join room.'));
+      } else if (type === 'room:chat') {
+        const chatMsg = msg.message as ChatMessage;
+        setLobbyChat((prev) => [...prev.slice(-40), chatMsg]);
+        setMeetingChat((prev) => [...prev.slice(-40), chatMsg]);
+      } else if (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') {
+        void voiceChat.handleSignal(msg);
+      } else if (type === 'rtc:mic_state') {
+        const pid = String(msg.id || '');
+        const enabled = Boolean(msg.micEnabled);
+        setLobbyPlayers((prev) =>
+          prev.map((lp) => (lp.id === pid ? { ...lp, micEnabled: enabled } : lp)),
+        );
+      } else if (type === 'rtc:speaking') {
+        const pid = String(msg.id || '');
+        const speaking = Boolean(msg.speaking);
+        setSpeakingIds((prev) => {
+          if (speaking) return prev.includes(pid) ? prev : [...prev, pid];
+          return prev.filter((id) => id !== pid);
+        });
+      } else if (type === 'match:started') {
+        const assignments = msg.assignments as Array<{
+          id: string;
+          name: string;
+          color: string;
+          colorName: string;
+          hatId?: HatId;
+          visorId?: VisorId;
+          isBot: boolean;
+          role: RoleId;
+          team: 'crewmate' | 'imposter';
+          seatIndex: number;
+        }>;
+        const mapId = (msg.mapId as MapId) || 'sovereign';
+        bootMatchFromAssignments(assignments, true, mapId);
+      } else if (type === 'player:moved') {
+        const pid = String(msg.id);
+        const p = playersRef.current.find((pl) => pl.id === pid);
+        if (p) {
+          p.x = Number(msg.x || 0);
+          p.y = Number(msg.y || 0);
+          p.z = Number(msg.z || 0);
+          p.yaw = Number(msg.yaw || 0);
+          p.speed = Number(msg.speed || 0);
+          p.disguisedAsId = typeof msg.disguisedAsId === 'string' ? msg.disguisedAsId : null;
+        }
+      } else if (type === 'game:kill') {
+        const killerId = String(msg.killerId);
+        const targetId = String(msg.targetId);
+        applyKill(killerId, targetId, false);
+      } else if (type === 'game:task') {
+        const taskId = String(msg.taskId);
+        const t = tasksRef.current.find((tk) => tk.id === taskId);
+        if (t) t.completed = true;
+        setHudTick((v) => v + 1);
+        checkVictory();
+      } else if (type === 'game:sabotage') {
+        const sabType = msg.sabotageType as SabotageType;
+        const fixId = typeof msg.fixId === 'string' ? msg.fixId : undefined;
+        if (fixId) {
+          applyFixSabotage(fixId, false);
+        } else {
+          applySabotage(sabType, false);
+        }
+      } else if (type === 'game:shield') {
+        const targetId = String(msg.targetId);
+        const tp = playersRef.current.find((p) => p.id === targetId);
+        if (tp) tp.shielded = true;
+      } else if (type === 'game:report' || type === 'game:emergency') {
+        const callerId = String(msg.callerId);
+        const bodyId = typeof msg.bodyId === 'string' ? msg.bodyId : undefined;
+        startMeeting(callerId, bodyId ? 'body' : 'emergency', bodyId, false);
+      } else if (type === 'game:vote') {
+        const voterId = String(msg.voterId);
+        const targetId = String(msg.targetId) as string | 'skip';
+        setMeeting((prev) =>
+          prev ? { ...prev, votes: { ...prev.votes, [voterId]: targetId } } : prev,
+        );
+      }
+    };
+
+    inboundHandlerRef.current = handler;
+    globalOnlineClient.setEventHandler(handler);
+    return () => {
+      globalOnlineClient.setEventHandler(null);
+    };
+  }, [bootMatchFromAssignments, applyKill, checkVictory, applyFixSabotage, applySabotage, startMeeting]);
 
   // Meeting Countdown, Bot Chat & Bot Voting
   useEffect(() => {
@@ -1212,6 +1379,9 @@ export default function App() {
           onSelectMap={(mapId) => {
             setSelectedMapId(mapId);
             activeMapIdRef.current = mapId;
+            if (activeTransportRef.current === 'online') {
+              globalOnlineClient.updateHostMap(mapId);
+            }
           }}
           onUpdateProfile={updateProfile}
           onUpdateSettings={updateSettings}
@@ -1219,6 +1389,11 @@ export default function App() {
           onStartSingleplayer={handleStartSingleplayer}
           lanIps={lanIps}
           publicRooms={publicRooms}
+          globalRooms={globalRooms}
+          isOnlineNet={isOnlineNet}
+          globalCloudReady={globalCloudReady}
+          globalConnecting={globalConnecting}
+          activeTransport={activeTransport}
           serverBaseUrl={serverBaseUrl}
           onChangeServerUrl={handleChangeServerUrl}
           onRefreshRooms={() => void fetchRoomsAndLan()}
@@ -1293,6 +1468,13 @@ export default function App() {
         onReturnToMenu={() => {
           voiceChat.leaveAll();
           setSpeakingIds([]);
+          if (activeTransportRef.current === 'online') {
+            globalOnlineClient.leaveOnlineRoom();
+          } else {
+            safeSendWs({ type: 'room:leave' });
+          }
+          setLobbyCode(null);
+          setLobbyPlayers([]);
           setPhase('menu');
         }}
         isMultiplayer={isMultiplayerRef.current}

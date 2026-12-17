@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron')
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 let mainWindow = null;
@@ -65,6 +66,112 @@ const SPLASH_HTML = `<!DOCTYPE html>
   </body>
 </html>`;
 
+function resolveBundledSubpath(...parts) {
+  const direct = path.join(__dirname, '..', ...parts);
+  const unpacked = direct.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+  if (unpacked !== direct && fs.existsSync(unpacked)) return unpacked;
+  return direct;
+}
+
+function getOtaBaseDir() {
+  return path.join(app.getPath('userData'), 'ota-patch');
+}
+
+function getOtaDistDir() {
+  return path.join(getOtaBaseDir(), 'dist');
+}
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function getActiveRootDir() {
+  const bundledDist = resolveBundledSubpath('dist');
+  const otaDist = getOtaDistDir();
+  if (fs.existsSync(path.join(otaDist, 'index.html'))) {
+    const bundledVer =
+      readJsonSafe(path.join(bundledDist, 'version.json')) ||
+      readJsonSafe(resolveBundledSubpath('public', 'version.json'));
+    const otaVer = readJsonSafe(path.join(otaDist, 'version.json'));
+    if (otaVer && Number(otaVer.build || 0) >= Number(bundledVer?.build || 0)) {
+      return otaDist;
+    }
+  }
+  return bundledDist;
+}
+
+function findLocalFile(relPath) {
+  const active = getActiveRootDir();
+  const bundled = resolveBundledSubpath('dist');
+  const normalized = relPath.replace(/^\/+/, '');
+  const activeCandidate = path.resolve(active, normalized);
+  if (activeCandidate.startsWith(path.resolve(active)) && fs.existsSync(activeCandidate)) {
+    return activeCandidate;
+  }
+  const bundledCandidate = path.resolve(bundled, normalized);
+  if (bundledCandidate.startsWith(path.resolve(bundled)) && fs.existsSync(bundledCandidate)) {
+    return bundledCandidate;
+  }
+  return null;
+}
+
+function sha256File(filePath) {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function netFetchBuffer(url, onChunk) {
+  return new Promise((resolve, reject) => {
+    const request = net.request({ method: 'GET', url, redirect: 'follow' });
+    request.on('response', (response) => {
+      if (response.statusCode >= 400) {
+        reject(new Error(`HTTP ${response.statusCode}`));
+        return;
+      }
+      const chunks = [];
+      response.on('data', (chunk) => {
+        chunks.push(chunk);
+        if (onChunk) onChunk(chunk.length);
+      });
+      response.on('end', () => resolve(Buffer.concat(chunks)));
+      response.on('error', (err) => reject(err));
+    });
+    request.on('error', (err) => reject(err));
+    request.end();
+  });
+}
+
+function computeDeltaPlan(manifest) {
+  const files = Array.isArray(manifest.files) ? manifest.files : [];
+  const changedFiles = [];
+  const unchangedFiles = [];
+
+  for (const item of files) {
+    if (!item || typeof item.path !== 'string' || item.path.includes('..')) continue;
+    const localPath = findLocalFile(item.path);
+    if (localPath) {
+      try {
+        if (sha256File(localPath) === item.sha256) {
+          unchangedFiles.push({ ...item, localPath });
+          continue;
+        }
+      } catch {
+        // re-download if unreadable
+      }
+    }
+    changedFiles.push(item);
+  }
+
+  const deltaBytes = changedFiles.reduce((sum, f) => sum + Number(f.size || 0), 0);
+  const totalBytes = files.reduce((sum, f) => sum + Number(f.size || 0), 0);
+  return { changedFiles, unchangedFiles, deltaBytes, totalBytes, totalFiles: files.length };
+}
+
 function waitForServer(url, retries = 150) {
   return new Promise((resolve, reject) => {
     const check = (left) => {
@@ -84,6 +191,7 @@ function waitForServer(url, retries = 150) {
 
 async function startLocalGameServer() {
   process.env.NODE_ENV = 'production';
+  process.env.WHO_RU_OTA_DIR = getOtaDistDir();
   const serverEntry = path.join(__dirname, '..', 'server.mjs');
   const fileUrl = 'file://' + serverEntry.replace(/\\/g, '/');
   await import(fileUrl);
@@ -184,6 +292,140 @@ function createWindow() {
   void mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(SPLASH_HTML));
 }
 
+// Inspect changed files & exact delta download size without downloading unchanged files
+ipcMain.handle('updater:inspect-delta', async (_event, manifestUrl) => {
+  if (typeof manifestUrl !== 'string' || !/^https:\/\//i.test(manifestUrl)) {
+    throw new Error('Invalid manifest URL');
+  }
+  const sep = manifestUrl.includes('?') ? '&' : '?';
+  const buf = await netFetchBuffer(`${manifestUrl}${sep}t=${Date.now()}`);
+  const manifest = JSON.parse(buf.toString('utf8'));
+  const plan = computeDeltaPlan(manifest);
+  return {
+    ok: true,
+    version: String(manifest.version || ''),
+    build: Number(manifest.build || 0),
+    changedCount: plan.changedFiles.length,
+    totalFiles: plan.totalFiles,
+    deltaBytes: plan.deltaBytes,
+    totalBytes: plan.totalBytes,
+  };
+});
+
+// Download ONLY changed files into userData/ota-patch/dist and hot-reload in-place
+ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) => {
+  if (
+    typeof manifestUrl !== 'string' ||
+    !/^https:\/\//i.test(manifestUrl) ||
+    typeof rawBaseUrl !== 'string' ||
+    !/^https:\/\//i.test(rawBaseUrl)
+  ) {
+    throw new Error('Invalid OTA patch URL');
+  }
+
+  const otaBase = getOtaBaseDir();
+  const otaDist = getOtaDistDir();
+  const staging = path.join(otaBase, 'staging');
+  const cleanBase = rawBaseUrl.replace(/\/+$/, '');
+
+  try {
+    const sep = manifestUrl.includes('?') ? '&' : '?';
+    const manifestBuf = await netFetchBuffer(`${manifestUrl}${sep}t=${Date.now()}`);
+    const manifest = JSON.parse(manifestBuf.toString('utf8'));
+    const plan = computeDeltaPlan(manifest);
+
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+
+    // Copy unchanged files locally (0 network bytes)
+    for (const item of plan.unchangedFiles) {
+      const dest = path.join(staging, item.path);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(item.localPath, dest);
+    }
+
+    // Download ONLY changed files
+    let downloadedBytes = 0;
+    const totalBytes = Math.max(1, plan.deltaBytes);
+    let lastEmit = 0;
+
+    for (const item of plan.changedFiles) {
+      const fileUrl = `${cleanBase}/${item.path}?v=${encodeURIComponent(manifest.version || Date.now())}`;
+      const fileBuf = await netFetchBuffer(fileUrl, (chunkLen) => {
+        downloadedBytes += chunkLen;
+        const now = Date.now();
+        if (now - lastEmit >= 70) {
+          lastEmit = now;
+          const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
+          sendUpdaterProgress({
+            phase: 'downloading',
+            downloadedBytes,
+            totalBytes: plan.deltaBytes,
+            percent,
+          });
+        }
+      });
+
+      if (item.sha256) {
+        const digest = crypto.createHash('sha256').update(fileBuf).digest('hex');
+        if (digest !== item.sha256) {
+          throw new Error(`Checksum mismatch for ${item.path}`);
+        }
+      }
+
+      const dest = path.join(staging, item.path);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, fileBuf);
+    }
+
+    fs.writeFileSync(path.join(staging, 'patch-manifest.json'), JSON.stringify(manifest, null, 2));
+
+    sendUpdaterProgress({
+      phase: 'installing',
+      downloadedBytes: plan.deltaBytes,
+      totalBytes: plan.deltaBytes,
+      percent: 100,
+    });
+
+    fs.rmSync(otaDist, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(otaDist), { recursive: true });
+    fs.renameSync(staging, otaDist);
+    process.env.WHO_RU_OTA_DIR = otaDist;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.webContents.session.clearCache();
+      sendUpdaterProgress({
+        phase: 'done',
+        downloadedBytes: plan.deltaBytes,
+        totalBytes: plan.deltaBytes,
+        percent: 100,
+      });
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.reloadIgnoringCache();
+        }
+      }, 450);
+    }
+
+    return {
+      ok: true,
+      changedCount: plan.changedFiles.length,
+      deltaBytes: plan.deltaBytes,
+    };
+  } catch (err) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    sendUpdaterProgress({
+      phase: 'error',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      errorMsg: err instanceof Error ? err.message : 'Patch update failed',
+    });
+    throw err;
+  }
+});
+
+// Fallback full-installer updater
 ipcMain.handle('updater:download-install', async (_event, downloadUrl) => {
   if (typeof downloadUrl !== 'string' || !/^https:\/\//i.test(downloadUrl)) {
     throw new Error('Invalid update download URL');

@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.3.1';
-export const APP_BUILD = 131;
+export const APP_VERSION = '1.3.4';
+export const APP_BUILD = 134;
 export const DEFAULT_UPDATE_FEED_URL =
   'https://raw.githubusercontent.com/fyahyakhan-wq/Who-RU/main/public/version.json';
 export const GITHUB_LATEST_RELEASE_API =
@@ -7,3 +7,7 @@ export const GITHUB_LATEST_RELEASE_API =
 export const LOCAL_VERSION_URL = '/version.json';
 export const GITHUB_DOWNLOADS_URL =
   'https://github.com/fyahyakhan-wq/Who-RU/releases/latest';
+export const OTA_PATCH_BASE_URL =
+  'https://raw.githubusercontent.com/fyahyakhan-wq/Who-RU/ota-patch';
+export const OTA_PATCH_MANIFEST_URL =
+  'https://raw.githubusercontent.com/fyahyakhan-wq/Who-RU/ota-patch/patch-manifest.json';

@@ -22,6 +22,7 @@ import {
   Users,
   Volume2,
   Wifi,
+  WifiOff,
 } from 'lucide-react';
 import type {
   ChatMessage,
@@ -60,6 +61,11 @@ interface SplashAndMenuProps {
   // Multiplayer props
   lanIps: string[];
   publicRooms: PublicRoomSummary[];
+  globalRooms: PublicRoomSummary[];
+  isOnlineNet: boolean;
+  globalCloudReady: boolean;
+  globalConnecting: boolean;
+  activeTransport: 'lan' | 'online';
   serverBaseUrl: string;
   onChangeServerUrl: (url: string) => void;
   onRefreshRooms: () => void;
@@ -69,7 +75,7 @@ interface SplashAndMenuProps {
   lobbyError: string | null;
   lobbyChat: ChatMessage[];
   onCreateRoom: (mode: 'lan' | 'online') => void;
-  onJoinRoom: (code: string) => void;
+  onJoinRoom: (code: string, targetMode?: 'lan' | 'online') => void;
   onLeaveRoom: () => void;
   onSendLobbyChat: (text: string) => void;
   onLaunchMultiplayer: () => void;
@@ -92,6 +98,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   onStartSingleplayer,
   lanIps,
   publicRooms,
+  globalRooms,
+  isOnlineNet,
+  globalCloudReady,
+  globalConnecting,
+  activeTransport,
   serverBaseUrl,
   onChangeServerUrl,
   onRefreshRooms,
@@ -115,6 +126,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const updater = useUpdateChecker();
   const lvInfo = getLevelInfo(profile.xp);
   const [optTab, setOptTab] = useState<'language' | 'display' | 'sound' | 'updates'>('language');
+  const [mpTab, setMpTab] = useState<'online' | 'lan'>('online');
   const [spPlayers, setSpPlayers] = useState(10);
   const [spImposters, setSpImposters] = useState(2);
   const [spDiff, setSpDiff] = useState<'casual' | 'smart' | 'ruthless'>('smart');
@@ -238,9 +250,12 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       {t.updateAvailable}
                       {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
                     </span>
-                    {updater.remoteInfo?.fileSizeBytes ? (
+                    {updater.remoteInfo?.fileSizeBytes !== undefined ? (
                       <span className="block text-[11px] text-emerald-300/80 font-mono-tabular pl-6">
                         {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                        {updater.remoteInfo.isDeltaPatch && updater.remoteInfo.changedFilesCount !== undefined
+                          ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
+                          : ''}
                       </span>
                     ) : null}
                   </div>
@@ -776,8 +791,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         )}
 
         {phase === 'multiplayer_hub' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-5 max-h-[86vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-4 max-h-[86vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.multiplayer}</h2>
               <button
                 onClick={() => {
@@ -801,181 +816,359 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               />
             </div>
 
-            {/* Hotspot + LAN + Online Info */}
-            <div className="p-3.5 bg-[#070b12] border border-white/10 rounded-lg text-xs space-y-2.5">
-              <div className="flex items-center gap-2 text-[#d4a353] font-semibold">
-                <Wifi className="w-4 h-4" />
-                <span>{t.hotspotGuideTitle}</span>
-              </div>
-              <p className="text-slate-400 leading-relaxed">{t.hotspotGuideDesc}</p>
+            {/* Mode Tabs: Global Online vs Offline LAN / Hotspot */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  clickSfx();
+                  setMpTab('online');
+                }}
+                className={`py-2 px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  mpTab === 'online'
+                    ? 'bg-sky-500 text-[#070b12]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Globe className="w-3.5 h-3.5" />
+                {t.mpTabOnline}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clickSfx();
+                  setMpTab('lan');
+                }}
+                className={`py-2 px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  mpTab === 'lan'
+                    ? 'bg-[#d4a353] text-[#070b12]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Wifi className="w-3.5 h-3.5" />
+                {t.mpTabLan}
+              </button>
+            </div>
 
-              <div className="space-y-1.5">
-                {typeof window !== 'undefined' && (
-                  <div className="flex items-center justify-between gap-2 bg-[#0c1320] border border-white/10 rounded px-2.5 py-1.5">
-                    <span className="font-mono-tabular text-sky-300 truncate">{window.location.origin}</span>
+            {lobbyError && (
+              <div className="p-3 bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs rounded-lg leading-relaxed">
+                {lobbyError}
+              </div>
+            )}
+
+            {mpTab === 'online' && (
+              <div className="space-y-4">
+                {/* Real-time Internet / Cloud Connectivity Banner */}
+                <div
+                  className={`p-3.5 rounded-lg border text-xs space-y-2 ${
+                    isOnlineNet && globalCloudReady
+                      ? 'bg-emerald-950/35 border-emerald-500/35'
+                      : isOnlineNet
+                        ? 'bg-[#070b12] border-sky-500/30'
+                        : 'bg-rose-950/45 border-rose-500/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`flex items-center gap-1.5 font-bold ${
+                        !isOnlineNet
+                          ? 'text-rose-300'
+                          : globalCloudReady
+                            ? 'text-emerald-300'
+                            : 'text-sky-300'
+                      }`}
+                    >
+                      {!isOnlineNet ? (
+                        <WifiOff className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Globe className="w-4 h-4 shrink-0" />
+                      )}
+                      {!isOnlineNet
+                        ? t.internetOfflineBadge
+                        : globalCloudReady
+                          ? t.internetOnlineBadge
+                          : t.globalOnlineTitle}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => copyToClipboard(window.location.origin)}
-                      className="text-slate-300 hover:text-white shrink-0 flex items-center gap-1"
+                      onClick={() => {
+                        clickSfx();
+                        onRefreshRooms();
+                      }}
+                      className="text-xs text-[#d4a353] flex items-center gap-1 hover:underline shrink-0"
                     >
-                      {copiedText === window.location.origin ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {t.refresh}
                     </button>
                   </div>
-                )}
+                  <p className="text-slate-300/90 leading-relaxed">{t.globalOnlineDesc}</p>
+                </div>
 
-                {lanIps.map((ip) => {
-                  const lanUrl = `http://${ip}:3000`;
-                  return (
-                    <div
-                      key={ip}
-                      className="flex items-center justify-between gap-2 bg-[#0c1320] border border-emerald-500/25 rounded px-2.5 py-1.5"
-                    >
-                      <span className="font-mono-tabular text-emerald-300 truncate">LAN / Hotspot: {lanUrl}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(lanUrl)}
-                        className="text-slate-300 hover:text-white shrink-0 flex items-center gap-1"
-                      >
-                        {copiedText === lanUrl ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                <button
+                  type="button"
+                  disabled={globalConnecting}
+                  onClick={() => {
+                    clickSfx();
+                    onCreateRoom('online');
+                  }}
+                  className={`w-full py-3.5 px-4 font-bold rounded-lg transition-colors flex items-center justify-center gap-2 text-sm ${
+                    !isOnlineNet
+                      ? 'bg-slate-800 border border-rose-500/40 text-rose-200 hover:bg-rose-950/40'
+                      : 'bg-sky-500 text-[#070b12] hover:bg-sky-400'
+                  } disabled:opacity-60`}
+                >
+                  {!isOnlineNet ? <WifiOff className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
+                  {globalConnecting ? t.connectingCloud : t.hostOnlineBtn}
+                </button>
 
-              <div className="pt-1 border-t border-white/10 space-y-1.5">
-                <label className="block text-[11px] text-slate-400">{t.hotspotServerLabel}</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    value={serverDraft}
-                    onChange={(e) => setServerDraft(e.target.value)}
-                    placeholder="Same server (blank) or 192.168.43.1:3000"
-                    className="flex-1 px-2.5 py-1.5 bg-[#0c1320] border border-white/15 rounded text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
+                    maxLength={4}
+                    placeholder={t.roomCodePlaceholder}
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    className="flex-1 px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm font-mono-tabular uppercase tracking-widest text-white focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={globalConnecting}
+                    onClick={() => {
+                      clickSfx();
+                      if (joinCodeInput.trim().length >= 3) {
+                        onJoinRoom(joinCodeInput.trim(), 'online');
+                      }
+                    }}
+                    className="px-5 py-2.5 bg-[#152238] border border-sky-400/35 text-sky-200 text-sm font-semibold rounded-lg hover:border-sky-400 whitespace-nowrap disabled:opacity-50"
+                  >
+                    {t.joinGlobalBtn}
+                  </button>
+                </div>
+
+                {/* Live Worldwide Rooms */}
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-300">{t.globalRoomsTitle}</span>
+                    <span className="text-[11px] font-mono-tabular text-sky-300">
+                      {globalRooms.length} Live
+                    </span>
+                  </div>
+
+                  {!isOnlineNet ? (
+                    <p className="text-xs text-rose-300/90 py-2">{t.offlineOnlineError}</p>
+                  ) : globalRooms.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-3">{t.noGlobalRooms}</p>
+                  ) : (
+                    <div className="space-y-2 max-h-44 overflow-y-auto">
+                      {globalRooms.map((r) => {
+                        const mapMeta = MAP_LIST.find((m) => m.id === r.mapId);
+                        const mapLabel = mapMeta
+                          ? settings.language === 'ur'
+                            ? mapMeta.nameUr
+                            : mapMeta.nameEn
+                          : 'S.S. Sovereign';
+                        return (
+                          <div
+                            key={r.code}
+                            className="flex items-center justify-between px-3.5 py-2.5 bg-[#070b12] border border-sky-500/25 rounded-lg"
+                          >
+                            <div className="text-xs min-w-0 pr-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono-tabular font-bold text-[#d4a353]">{r.code}</span>
+                                <span className="text-slate-500">·</span>
+                                <span className="text-white font-bold truncate">{r.hostName}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                                  ONLINE
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">{mapLabel}</p>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span className="text-xs font-mono-tabular text-slate-300">
+                                {r.playerCount}/{r.maxPlayers}
+                              </span>
+                              <button
+                                disabled={r.status === 'playing' || globalConnecting}
+                                onClick={() => {
+                                  clickSfx();
+                                  onJoinRoom(r.code, 'online');
+                                }}
+                                className="px-3 py-1 bg-sky-500 text-[#070b12] text-xs font-bold rounded hover:bg-sky-400 disabled:opacity-40"
+                              >
+                                Join
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {mpTab === 'lan' && (
+              <div className="space-y-4">
+                <div className="p-3.5 bg-[#070b12] border border-white/10 rounded-lg text-xs space-y-2.5">
+                  <div className="flex items-center gap-2 text-[#d4a353] font-semibold">
+                    <Wifi className="w-4 h-4" />
+                    <span>{t.hotspotGuideTitle}</span>
+                  </div>
+                  <p className="text-slate-400 leading-relaxed">{t.hotspotGuideDesc}</p>
+
+                  <div className="space-y-1.5">
+                    {typeof window !== 'undefined' && (
+                      <div className="flex items-center justify-between gap-2 bg-[#0c1320] border border-white/10 rounded px-2.5 py-1.5">
+                        <span className="font-mono-tabular text-sky-300 truncate">{window.location.origin}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(window.location.origin)}
+                          className="text-slate-300 hover:text-white shrink-0 flex items-center gap-1"
+                        >
+                          {copiedText === window.location.origin ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {lanIps.map((ip) => {
+                      const lanUrl = `http://${ip}:3000`;
+                      return (
+                        <div
+                          key={ip}
+                          className="flex items-center justify-between gap-2 bg-[#0c1320] border border-emerald-500/25 rounded px-2.5 py-1.5"
+                        >
+                          <span className="font-mono-tabular text-emerald-300 truncate">LAN / Hotspot: {lanUrl}</span>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(lanUrl)}
+                            className="text-slate-300 hover:text-white shrink-0 flex items-center gap-1"
+                          >
+                            {copiedText === lanUrl ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1 border-t border-white/10 space-y-1.5">
+                    <label className="block text-[11px] text-slate-400">{t.hotspotServerLabel}</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={serverDraft}
+                        onChange={(e) => setServerDraft(e.target.value)}
+                        placeholder="Same server (blank) or 192.168.43.1:3000"
+                        className="flex-1 px-2.5 py-1.5 bg-[#0c1320] border border-white/15 rounded text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          onChangeServerUrl(serverDraft.trim());
+                        }}
+                        className="px-3 py-1.5 bg-[#1a2538] border border-white/15 rounded text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap"
+                      >
+                        {t.connectServer}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    clickSfx();
+                    onCreateRoom('lan');
+                  }}
+                  className="w-full py-3 px-4 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors flex items-center justify-center gap-2 text-sm whitespace-nowrap"
+                >
+                  <Wifi className="w-4 h-4" />
+                  {t.hostLanBtn}
+                </button>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder={t.roomCodePlaceholder}
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    className="flex-1 px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm font-mono-tabular uppercase tracking-widest text-white focus:outline-none focus:border-[#d4a353]"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       clickSfx();
-                      onChangeServerUrl(serverDraft.trim());
+                      if (joinCodeInput.trim().length >= 3) onJoinRoom(joinCodeInput.trim(), 'lan');
                     }}
-                    className="px-3 py-1.5 bg-[#1a2538] border border-white/15 rounded text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap"
+                    className="px-5 py-2.5 bg-[#1a2538] border border-white/15 text-white text-sm font-semibold rounded-lg hover:border-[#d4a353] whitespace-nowrap"
                   >
-                    {t.connectServer}
+                    {t.joinLanBtn}
                   </button>
                 </div>
-              </div>
-            </div>
 
-            {lobbyError && (
-              <div className="p-3 bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs rounded-lg">
-                {lobbyError}
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-300">{t.lanRoomsTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onRefreshRooms();
+                      }}
+                      className="text-xs text-[#d4a353] flex items-center gap-1 hover:underline"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {t.refresh}
+                    </button>
+                  </div>
+
+                  {publicRooms.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-3">{t.noRooms}</p>
+                  ) : (
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
+                      {publicRooms.map((r) => (
+                        <div
+                          key={r.code}
+                          className="flex items-center justify-between px-3.5 py-2.5 bg-[#070b12] border border-white/10 rounded-lg"
+                        >
+                          <div className="text-xs">
+                            <span className="font-mono-tabular font-bold text-[#d4a353]">{r.code}</span>
+                            <span className="text-slate-500 mx-2">·</span>
+                            <span className="text-white font-medium">{r.hostName}</span>
+                            <span className="text-slate-500 mx-2">·</span>
+                            <span className="text-slate-400 uppercase">{r.mode}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-mono-tabular text-slate-300">
+                              {r.playerCount}/{r.maxPlayers}
+                            </span>
+                            <button
+                              disabled={r.status === 'playing'}
+                              onClick={() => {
+                                clickSfx();
+                                onJoinRoom(r.code, 'lan');
+                              }}
+                              className="px-3 py-1 bg-[#d4a353] text-[#070b12] text-xs font-bold rounded hover:bg-[#e5b86b] disabled:opacity-40"
+                            >
+                              Join
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                onClick={() => {
-                  clickSfx();
-                  onCreateRoom('lan');
-                }}
-                className="py-3 px-4 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors flex items-center justify-center gap-2 text-sm whitespace-nowrap"
-              >
-                <Wifi className="w-4 h-4" />
-                Host LAN Room
-              </button>
-              <button
-                onClick={() => {
-                  clickSfx();
-                  onCreateRoom('online');
-                }}
-                className="py-3 px-4 bg-sky-600 text-white font-bold rounded-lg hover:bg-sky-500 transition-colors flex items-center justify-center gap-2 text-sm whitespace-nowrap"
-              >
-                <Globe className="w-4 h-4" />
-                Host Online Room
-              </button>
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                maxLength={4}
-                placeholder={t.roomCodePlaceholder}
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                className="flex-1 px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm font-mono-tabular uppercase tracking-widest text-white focus:outline-none focus:border-[#d4a353]"
-              />
-              <button
-                onClick={() => {
-                  clickSfx();
-                  if (joinCodeInput.trim().length >= 3) onJoinRoom(joinCodeInput.trim());
-                }}
-                className="px-5 py-2.5 bg-[#1a2538] border border-white/15 text-white text-sm font-semibold rounded-lg hover:border-[#d4a353] whitespace-nowrap"
-              >
-                {t.joinRoom}
-              </button>
-            </div>
-
-            {/* Active Public & LAN Rooms */}
-            <div className="space-y-2 pt-2 border-t border-white/10">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-300">{t.activeRooms}</span>
-                <button
-                  onClick={() => {
-                    clickSfx();
-                    onRefreshRooms();
-                  }}
-                  className="text-xs text-[#d4a353] flex items-center gap-1 hover:underline"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {t.refresh}
-                </button>
-              </div>
-
-              {publicRooms.length === 0 ? (
-                <p className="text-xs text-slate-500 py-3">{t.noRooms}</p>
-              ) : (
-                <div className="space-y-2 max-h-40 overflow-y-auto">
-                  {publicRooms.map((r) => (
-                    <div
-                      key={r.code}
-                      className="flex items-center justify-between px-3.5 py-2.5 bg-[#070b12] border border-white/10 rounded-lg"
-                    >
-                      <div className="text-xs">
-                        <span className="font-mono-tabular font-bold text-[#d4a353]">{r.code}</span>
-                        <span className="text-slate-500 mx-2">·</span>
-                        <span className="text-white font-medium">{r.hostName}</span>
-                        <span className="text-slate-500 mx-2">·</span>
-                        <span className="text-slate-400 uppercase">{r.mode}</span>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs font-mono-tabular text-slate-300">
-                          {r.playerCount}/{r.maxPlayers}
-                        </span>
-                        <button
-                          disabled={r.status === 'playing'}
-                          onClick={() => {
-                            clickSfx();
-                            onJoinRoom(r.code);
-                          }}
-                          className="px-3 py-1 bg-[#d4a353] text-[#070b12] text-xs font-bold rounded hover:bg-[#e5b86b] disabled:opacity-40"
-                        >
-                          Join
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         )}
 
@@ -983,7 +1176,18 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
           <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-5 max-h-[88vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
               <div>
-                <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.lobbyTitle}</h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.lobbyTitle}</h2>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wider ${
+                      activeTransport === 'online'
+                        ? 'bg-sky-500/20 border border-sky-400/40 text-sky-300'
+                        : 'bg-[#d4a353]/20 border border-[#d4a353]/40 text-[#d4a353]'
+                    }`}
+                  >
+                    {activeTransport === 'online' ? t.onlineRoomBadge : t.lanRoomBadge}
+                  </span>
+                </div>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Room Code:{' '}
                   <span className="font-mono-tabular font-bold text-[#d4a353] text-sm">{lobbyCode}</span>
@@ -1474,9 +1678,12 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                           {t.updateAvailable}
                           {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
                         </span>
-                        {updater.remoteInfo?.fileSizeBytes ? (
+                        {updater.remoteInfo?.fileSizeBytes !== undefined ? (
                           <span className="block text-[11px] text-emerald-300/85 font-mono-tabular">
                             {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                            {updater.remoteInfo.isDeltaPatch && updater.remoteInfo.changedFilesCount !== undefined
+                              ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
+                              : ''}
                           </span>
                         ) : null}
                       </div>
