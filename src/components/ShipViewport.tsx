@@ -141,7 +141,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.22;
     renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -173,15 +173,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const hemiLight = new THREE.HemisphereLight(0x8bb8e8, 0x2a1b12, 0.72);
+    const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x1a4259, 0.95);
     scene.add(hemiLight);
 
-    const moonKey = new THREE.DirectionalLight(0xcbe2ff, 1.35);
-    moonKey.position.set(-28, 42, -45);
+    const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.85);
+    moonKey.position.set(-34, 48, -65);
     moonKey.castShadow = !isSoftwareGl && settingsRef.current.shadows;
     moonKey.shadow.mapSize.set(1024, 1024);
     moonKey.shadow.camera.near = 5;
-    moonKey.shadow.camera.far = 140;
+    moonKey.shadow.camera.far = 160;
     moonKey.shadow.camera.left = -45;
     moonKey.shadow.camera.right = 45;
     moonKey.shadow.camera.top = 45;

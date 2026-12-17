@@ -45,6 +45,7 @@ import {
   type PlayerProfile,
 } from '../engine/progression';
 import { MAP_LIST } from '../engine/shipLayout';
+import menuVoyageBackdrop from '../assets/images/menu_ocean_voyage_1797508787595.jpg';
 
 interface SplashAndMenuProps {
   phase: ScreenPhase;
@@ -123,6 +124,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [installHint, setInstallHint] = useState<string | null>(null);
+  const [bgFailed, setBgFailed] = useState(false);
 
   useEffect(() => {
     setServerDraft(serverBaseUrl);
@@ -193,27 +195,42 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center md:justify-start px-6 md:px-16 pointer-events-none">
-      {/* Subtle directional gradient scrim over 3D ship backdrop */}
-      <div className="fixed inset-0 bg-gradient-to-r from-[#060a12]/90 via-[#060a12]/55 to-transparent pointer-events-none" />
+    <div className="fixed inset-0 z-20 flex items-center justify-center px-4 sm:px-8 py-6 overflow-y-auto pointer-events-none">
+      {/* Main Menu cinematic ocean voyage photograph + measured contrast scrim */}
+      {!bgFailed && (
+        <img
+          src={menuVoyageBackdrop}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setBgFailed(true)}
+          className="fixed inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+        />
+      )}
+      <div
+        className={`fixed inset-0 pointer-events-none ${
+          bgFailed
+            ? 'bg-gradient-to-b from-[#081526] via-[#070f1d] to-[#050911]'
+            : 'bg-gradient-to-b from-[#060a12]/72 via-[#060a12]/62 to-[#060a12]/88'
+        }`}
+      />
 
-      <div className="relative z-10 w-full max-w-xl pointer-events-auto">
+      <div className={`relative z-10 w-full pointer-events-auto my-auto ${phase === 'menu' ? 'max-w-md mx-auto' : 'max-w-xl mx-auto'}`}>
         {phase === 'menu' && (
-          <div className="space-y-6">
-            <div>
-              <p className="text-xs font-semibold tracking-[0.22em] text-[#d4a353] mb-2">
+          <div className="space-y-5 flex flex-col items-center text-center bg-[#080f1c]/75 backdrop-blur-md border border-white/12 rounded-2xl p-6 sm:p-8 shadow-2xl">
+            <div className="w-full">
+              <p className="text-xs font-semibold tracking-[0.22em] text-[#d4a353] mb-1.5">
                 FARFX GAMES · S.S. SOVEREIGN · v{updater.currentVersion}
               </p>
-              <h1 className="font-display text-5xl md:text-7xl font-extrabold text-[#f4efe6] tracking-tight leading-none">
+              <h1 className="font-display text-5xl md:text-6xl font-extrabold text-[#f4efe6] tracking-tight leading-none">
                 {t.gameTitle}
               </h1>
-              <p className="mt-3 text-base text-slate-300 max-w-md leading-relaxed">
+              <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-sm mx-auto leading-relaxed">
                 {t.tagline}
               </p>
             </div>
 
             {updater.status === 'available' && (
-              <div className="max-w-sm bg-emerald-950/90 border border-emerald-400/50 rounded-xl p-3.5 space-y-2.5">
+              <div className="w-full text-left bg-emerald-950/90 border border-emerald-400/50 rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
@@ -281,7 +298,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             )}
 
             {/* Player XP & Rank Progress Card */}
-            <div className="max-w-sm bg-[#0c1320]/95 border border-[#d4a353]/30 rounded-xl p-3.5 space-y-2">
+            <div className="w-full bg-[#0c1320]/95 border border-[#d4a353]/30 rounded-xl p-3.5 space-y-2 text-left">
               <div className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-2 font-bold text-[#f4efe6]">
                   <span
@@ -308,7 +325,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             </div>
 
-            <nav className="flex flex-col gap-2.5 max-w-sm">
+            <nav className="flex flex-col gap-2.5 w-full">
               <button
                 onClick={() => {
                   clickSfx();
@@ -410,9 +427,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             </nav>
 
             {/* Crewmate & Imposter Roles Preview */}
-            <div className="pt-2 border-t border-white/10 max-w-md">
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-                <span className="text-sky-300 font-semibold">Crew Roles:</span>
+            <div className="pt-2 border-t border-white/10 w-full flex flex-col items-center">
+              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+                <span className="text-sky-300 font-semibold">Crew:</span>
                 <span>{ROLES.captain.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.medic.nameEn}</span>
@@ -421,8 +438,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 <span>·</span>
                 <span>{ROLES.navigator.nameEn}</span>
               </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400 mt-1">
-                <span className="text-rose-400 font-semibold">Imposter Roles:</span>
+              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-400 mt-1">
+                <span className="text-rose-400 font-semibold">Imposters:</span>
                 <span>{ROLES.assassin.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.saboteur.nameEn}</span>

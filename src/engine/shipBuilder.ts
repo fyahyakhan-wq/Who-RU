@@ -94,15 +94,17 @@ export function buildShipWorld(
   });
 
   // ============================================================================
-  // 1. OCEAN / DEEP-SEA FLOOR + ATMOSPHERE
+  // 1. OCEAN WATER, FOAM WAKE & SUNLIGHT SKY
   // ============================================================================
   const oceanUniforms = { uTime: { value: 0 } };
-  const oceanGeo = new THREE.PlaneGeometry(460, 460, 72, 72);
+  const oceanGeo = new THREE.PlaneGeometry(560, 560, 96, 96);
   oceanGeo.rotateX(-Math.PI / 2);
   const oceanMat = new THREE.MeshStandardMaterial({
     color: mapDef.oceanColor,
-    roughness: mapId === 'submersible' ? 0.45 : 0.18,
-    metalness: mapId === 'submersible' ? 0.35 : 0.65,
+    roughness: mapId === 'submersible' ? 0.35 : 0.14,
+    metalness: mapId === 'submersible' ? 0.35 : 0.52,
+    emissive: mapId === 'submersible' ? 0x06304d : 0x084666,
+    emissiveIntensity: 0.38,
   });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
@@ -110,26 +112,48 @@ export function buildShipWorld(
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-       float wave1 = sin(position.x * 0.11 + uTime * 1.4) * 0.42;
-       float wave2 = cos(position.z * 0.09 + uTime * 1.1) * 0.38;
-       float wave3 = sin((position.x + position.z) * 0.18 - uTime * 2.0) * 0.18;
+       float wave1 = sin(position.x * 0.11 + uTime * 1.6) * 0.52;
+       float wave2 = cos(position.z * 0.09 + uTime * 1.2) * 0.46;
+       float wave3 = sin((position.x + position.z) * 0.19 - uTime * 2.3) * 0.24;
        transformed.y += wave1 + wave2 + wave3;
       `,
     );
   };
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-  oceanMesh.position.y = -2.1;
+  oceanMesh.position.y = -1.25;
   oceanMesh.receiveShadow = true;
   worldRoot.add(oceanMesh);
 
-  // Stars / Bioluminescent Abyss Plankton
+  // Sparkling sun-reflection path & hull sea-foam wake around the ship
+  const wakeMat = new THREE.MeshBasicMaterial({
+    color: mapId === 'submersible' ? 0x7dd3fc : 0xe0f2fe,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+  });
+  const portWake = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 86), wakeMat);
+  portWake.rotation.x = -Math.PI / 2;
+  portWake.position.set(-28.5, -0.82, -2);
+  worldRoot.add(portWake);
+
+  const stbdWake = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 86), wakeMat);
+  stbdWake.rotation.x = -Math.PI / 2;
+  stbdWake.position.set(28.5, -0.82, -2);
+  worldRoot.add(stbdWake);
+
+  const bowWake = new THREE.Mesh(new THREE.RingGeometry(15, 18.5, 24, 1, Math.PI * 0.15, Math.PI * 0.7), wakeMat);
+  bowWake.rotation.x = -Math.PI / 2;
+  bowWake.position.set(0, -0.8, -46);
+  worldRoot.add(bowWake);
+
+  // Atmospheric sea haze particles / deep-sea bioluminescent plankton
   const starGeo = new THREE.BufferGeometry();
-  const starCount = 550;
+  const starCount = 450;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.random() * Math.PI * 0.44;
-    const r = mapId === 'submersible' ? 85 : 180;
+    const r = mapId === 'submersible' ? 85 : 185;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi) + 8;
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -139,21 +163,53 @@ export function buildShipWorld(
     new THREE.Points(
       starGeo,
       new THREE.PointsMaterial({
-        color: mapId === 'submersible' ? 0x38bdf8 : mapId === 'galleon' ? 0xfca5a5 : 0xe2e8f0,
-        size: mapId === 'submersible' ? 1.1 : 0.9,
+        color: mapId === 'submersible' ? 0x38bdf8 : 0xfef3c7,
+        size: mapId === 'submersible' ? 1.15 : 0.7,
         sizeAttenuation: true,
+        transparent: true,
+        opacity: mapId === 'submersible' ? 0.85 : 0.45,
       }),
     ),
   );
 
-  if (mapId !== 'submersible') {
-    const moon = new THREE.Mesh(
-      new THREE.SphereGeometry(9, 24, 24),
-      new THREE.MeshBasicMaterial({ color: mapId === 'galleon' ? 0xfdba74 : 0xfef3c7 }),
-    );
-    moon.position.set(-70, 68, -130);
-    worldRoot.add(moon);
-  }
+  // Radiant 3D Sun + Halo Corona + Golden Sunbeams
+  const sunPos = new THREE.Vector3(-56, 48, -135);
+  const sunColor = mapId === 'submersible' ? 0x7dd3fc : mapId === 'galleon' ? 0xffb74d : 0xfff3b0;
+  const sunSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(mapId === 'submersible' ? 7.5 : 12, 28, 28),
+    new THREE.MeshBasicMaterial({ color: sunColor }),
+  );
+  sunSphere.position.copy(sunPos);
+  worldRoot.add(sunSphere);
+
+  const sunHalo = new THREE.Mesh(
+    new THREE.SphereGeometry(mapId === 'submersible' ? 13 : 20, 24, 24),
+    new THREE.MeshBasicMaterial({
+      color: mapId === 'submersible' ? 0x38bdf8 : 0xfbbf24,
+      transparent: true,
+      opacity: 0.26,
+    }),
+  );
+  sunHalo.position.copy(sunPos);
+  worldRoot.add(sunHalo);
+
+  const sunCorona = new THREE.Mesh(
+    new THREE.SphereGeometry(mapId === 'submersible' ? 19 : 30, 24, 24),
+    new THREE.MeshBasicMaterial({
+      color: mapId === 'submersible' ? 0x0ea5e9 : 0xf59e0b,
+      transparent: true,
+      opacity: 0.11,
+    }),
+  );
+  sunCorona.position.copy(sunPos);
+  worldRoot.add(sunCorona);
+
+  const sunDirectLight = new THREE.DirectionalLight(
+    mapId === 'submersible' ? 0x7dd3fc : 0xffe6b0,
+    mapId === 'submersible' ? 1.15 : 1.75,
+  );
+  sunDirectLight.position.set(-42, 48, -95);
+  worldRoot.add(sunDirectLight);
 
   // ============================================================================
   // 2. VESSEL DECK & HULL PER MAP
@@ -482,30 +538,45 @@ export function buildShipWorld(
     shipGroup.add(goldPile);
   }
 
-  // Lighting Rig
-  const mainSaloonCol = mapId === 'submersible' ? 0x67e8f9 : mapId === 'galleon' ? 0xff9f43 : 0xffbe6b;
-  [-4.0, 4.0].forEach((cz) => {
-    const pLight = new THREE.PointLight(mainSaloonCol, 22, 22, 1.5);
-    pLight.position.set(0, 3.0, cz);
+  // Lighting Rig (Visible brass fixtures + bright interior & outer deck lights)
+  const mainSaloonCol = mapId === 'submersible' ? 0x67e8f9 : mapId === 'galleon' ? 0xffb347 : 0xffdf9e;
+  const addCeilingLamp = (x: number, y: number, z: number, col: number, intensity = 26) => {
+    const fixture = new THREE.Group();
+    fixture.position.set(x, y + 0.42, z);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 0.22, 12), brassMat);
+    fixture.add(cap);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), warmGlowMat);
+    bulb.position.y = -0.14;
+    fixture.add(bulb);
+    shipGroup.add(fixture);
+
+    const pLight = new THREE.PointLight(col, intensity, 28, 1.35);
+    pLight.position.set(x, y, z);
     shipGroup.add(pLight);
     interiorLights.push(pLight);
+  };
+
+  [-4.0, 4.0].forEach((cz) => {
+    addCeilingLamp(0, 3.2, cz, mainSaloonCol, 30);
   });
 
   const roomLights: Array<[number, number, number, number]> = [
-    [0, 3.4, -29.0, mapId === 'submersible' ? 0x38bdf8 : 0x93c5fd],
-    [-15.0, 3.4, -17.0, mapId === 'submersible' ? 0x22d3ee : 0xfcd34d],
+    [0, 3.4, -29.0, mapId === 'submersible' ? 0x38bdf8 : 0xfff1c9],
+    [-15.0, 3.4, -17.0, mapId === 'submersible' ? 0x22d3ee : 0xffe4a0],
     [15.0, 3.4, -17.0, 0xd1fae5],
-    [-15.0, 3.4, 0, mapId === 'galleon' ? 0xfbbf24 : 0x7dd3fc],
+    [-15.0, 3.4, 0, mapId === 'galleon' ? 0xfbbf24 : 0xbae6fd],
     [15.0, 3.4, 0, 0xfef08a],
-    [0, 3.4, 27.5, mapId === 'submersible' ? 0x06b6d4 : 0xfb923c],
+    [0, 3.4, 27.5, mapId === 'submersible' ? 0x06b6d4 : 0xffbe73],
     [0, 3.4, -16.5, 0xfde68a],
     [0, 3.4, 16.5, 0xfde68a],
+    // Outer Promenade & Bow Deck Lanterns
+    [-18.0, 3.2, -34.0, 0xffd27d],
+    [18.0, 3.2, -34.0, 0xffd27d],
+    [-21.5, 3.2, 10.0, 0xffd27d],
+    [21.5, 3.2, 10.0, 0xffd27d],
   ];
   roomLights.forEach(([x, y, z, col]) => {
-    const l = new THREE.PointLight(col, 15, 22, 1.5);
-    l.position.set(x, y, z);
-    shipGroup.add(l);
-    interiorLights.push(l);
+    addCeilingLamp(x, y, z, col, 24);
   });
 
   [
@@ -513,7 +584,7 @@ export function buildShipWorld(
     [0, 3.6, 26],
     [0, 3.6, -28],
   ].forEach(([x, y, z]) => {
-    const al = new THREE.PointLight(0xef4444, 0, 26, 1.4);
+    const al = new THREE.PointLight(0xef4444, 0, 28, 1.4);
     al.position.set(x, y, z);
     shipGroup.add(al);
     alarmLights.push(al);
@@ -600,7 +671,10 @@ export function buildShipWorld(
         b.position.y = 1.42 + Math.sin(time * 2.5 + idx.length) * 0.08;
       });
 
-      const targetIntensity = lightsSabotaged ? 1.8 : 16;
+      wakeMat.opacity = 0.28 + Math.sin(time * 2.4) * 0.12;
+      bowWake.position.z = -45.5 + Math.sin(time * 2.2) * 0.6;
+
+      const targetIntensity = lightsSabotaged ? 2.2 : 26;
       interiorLights.forEach((l) => {
         l.intensity = THREE.MathUtils.lerp(l.intensity, targetIntensity, 0.08);
       });

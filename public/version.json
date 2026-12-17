@@ -1,8 +1,8 @@
 {
-  "version": "1.3.0",
-  "build": 130,
+  "version": "1.3.1",
+  "build": 131,
   "releasedAt": "2026-12-17",
-  "notesEn": "v1.3 Update: XP & Ranks, Skin Wardrobe (Hats & Visors), Singleplayer Crew/Imposter Choice, 3 Playable 3D Maps, and EXE/APK Auto-Updater!",
-  "notesUr": "v1.3 Naya Update: XP aur Ranks, Skin Wardrobe (Topi aur Chashma), Singleplayer Role Choice, 3 Naye 3D Maps, aur EXE/APK Update Checker!",
+  "notesEn": "v1.3.1 Update: Centered Main Menu with Ocean Liner artwork, radiant 3D Sun, brighter ship lighting, and animated sea-foam ocean waves!",
+  "notesUr": "v1.3.1 Update: Center Main Menu aur naya samandari photo, chamakta 3D Suraj (Sun), roshan lights, aur lehron wala samandari pani!",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }
