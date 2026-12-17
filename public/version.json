@@ -1,8 +1,8 @@
 {
-  "version": "1.3.4",
-  "build": 134,
+  "version": "1.3.5",
+  "build": 135,
   "releasedAt": "2026-12-17",
-  "notesEn": "v1.3.4 Update: Smart file-level delta updates — only modified files are downloaded instead of the entire game!",
-  "notesUr": "v1.3.4 Update: Smart file-by-file update — ab update mein sirf badli hui files download hongi, poora game nahi!",
+  "notesEn": "v1.3.5 Update: Changed-files-only delta updates + HTTP/1.1 CDN downloader fix (no more ERR_HTTP2_PROTOCOL_ERROR).",
+  "notesUr": "v1.3.5 Update: Sirf badli hui files wala smart update + HTTP/1.1 fix (ab ERR_HTTP2_PROTOCOL_ERROR kabhi nahi aayega).",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

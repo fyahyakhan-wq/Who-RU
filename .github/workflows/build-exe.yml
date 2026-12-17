@@ -183,8 +183,16 @@ jobs:
           (cd artifacts-itch && zip -r "../Who-RU-v${VERSION}-itch-HTML5.zip" .)
           FILES=(artifacts-win/*.exe artifacts-apk/*.apk "Who-RU-v${VERSION}-itch-HTML5.zip" public/version.json artifacts-ota/patch-manifest.json)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
-            gh release edit "$TAG" --latest
+            if gh release upload "$TAG" "${FILES[@]}" --clobber; then
+              gh release edit "$TAG" --latest
+            else
+              FALLBACK_TAG="v${VERSION}-r${GITHUB_RUN_NUMBER}"
+              echo "Release $TAG is immutable; creating $FALLBACK_TAG instead."
+              gh release create "$FALLBACK_TAG" "${FILES[@]}" \
+                --title "Who RU v${VERSION} (Build ${GITHUB_RUN_NUMBER})" \
+                --notes "Public release for Who RU v${VERSION} (Windows EXE, Android APK, itch.io HTML5, Changed-Files-Only OTA)." \
+                --latest
+            fi
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Who RU v${VERSION}" \
