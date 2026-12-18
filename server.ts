@@ -21,6 +21,7 @@ interface ConnectedPlayer {
   color: string;
   hatId: string;
   visorId: string;
+  petId: string;
   isHost: boolean;
   ready: boolean;
   micEnabled: boolean;
@@ -73,22 +74,29 @@ function generateRoomCode(): string {
 
 function getLanAddresses(): string[] {
   const nets = os.networkInterfaces();
-  const priorityHotspot: string[] = [];
+  const topHotspot: string[] = [];
+  const secondaryLan: string[] = [];
   const otherIps: string[] = [];
   for (const name of Object.keys(nets)) {
     const netList = nets[name];
     if (!netList) continue;
     for (const net of netList) {
       if (net.family === 'IPv4' && !net.internal) {
-        if (net.address.startsWith('192.168.') || net.address.startsWith('172.20.10.')) {
-          priorityHotspot.push(net.address);
+        if (
+          net.address.startsWith('192.168.43.') ||
+          net.address.startsWith('192.168.137.') ||
+          net.address.startsWith('172.20.10.')
+        ) {
+          topHotspot.push(net.address);
+        } else if (net.address.startsWith('192.168.')) {
+          secondaryLan.push(net.address);
         } else {
           otherIps.push(net.address);
         }
       }
     }
   }
-  return [...priorityHotspot, ...otherIps];
+  return [...topHotspot, ...secondaryLan, ...otherIps];
 }
 
 function getSerializedRooms() {
@@ -224,6 +232,7 @@ function serializeLobbyPlayers(room: GameRoom) {
     color: p.color,
     hatId: p.hatId,
     visorId: p.visorId,
+    petId: p.petId,
     isHost: p.isHost,
     ready: p.ready,
     micEnabled: p.micEnabled,
@@ -283,7 +292,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '1.3.8', build: 138 });
+      res.json({ version: '1.3.9', build: 139 });
     }
   });
 
@@ -416,6 +425,7 @@ async function startServer() {
         const requestedColor = typeof msg.color === 'string' && msg.color.startsWith('#') ? msg.color.slice(0, 16) : PALETTE[0];
         const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
         const visorId = typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : 'standard';
+        const petId = typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : 'none';
         const code = generateRoomCode();
         const player: ConnectedPlayer = {
           id: clientId,
@@ -423,6 +433,7 @@ async function startServer() {
           color: requestedColor,
           hatId,
           visorId,
+          petId,
           isHost: true,
           ready: true,
           micEnabled: false,
@@ -484,12 +495,14 @@ async function startServer() {
             : PALETTE.find((c) => !usedColors.has(c)) || PALETTE[room.players.size % PALETTE.length];
         const hatId = typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none';
         const visorId = typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : 'standard';
+        const petId = typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : 'none';
         const player: ConnectedPlayer = {
           id: clientId,
           name,
           color,
           hatId,
           visorId,
+          petId,
           isHost: false,
           ready: true,
           micEnabled: false,
@@ -547,6 +560,22 @@ async function startServer() {
         broadcastRoom(room, {
           type: 'room:settings',
           noBots: room.noBots,
+        });
+        return;
+      }
+
+      if (type === 'player:update_look') {
+        const p = room.players.get(clientId);
+        if (!p) return;
+        if (typeof msg.name === 'string' && msg.name.trim()) p.name = msg.name.trim().slice(0, 18);
+        if (typeof msg.color === 'string' && msg.color.startsWith('#')) p.color = msg.color.slice(0, 16);
+        if (typeof msg.hatId === 'string') p.hatId = msg.hatId.slice(0, 24);
+        if (typeof msg.visorId === 'string') p.visorId = msg.visorId.slice(0, 24);
+        if (typeof msg.petId === 'string') p.petId = msg.petId.slice(0, 24);
+        broadcastRoom(room, {
+          type: 'room:players',
+          hostId: room.hostId,
+          players: serializeLobbyPlayers(room),
         });
         return;
       }
@@ -699,8 +728,11 @@ async function startServer() {
         const result = await vite.transformRequest('/@vite/client');
         if (!result?.code) return next();
         const patched = result.code
-          .replace('transport.connect(createHMRHandler(handleMessage));', '/* HMR disabled */')
-          .replace('console.debug("[vite] connecting...");', '/* HMR disabled */');
+          .replace('console.debug("[vite] connecting...");', '/* HMR disabled */')
+          .replace(
+            /let wsTransport = createWebSocketModuleRunnerTransport\([\s\S]*?\}\);/,
+            'let wsTransport = { connect({ onMessage }) { onMessage({ type: "connected" }); }, disconnect() {}, send() {} };',
+          );
         res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.send(patched);

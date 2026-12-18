@@ -70,6 +70,7 @@ public class LanHostPlugin extends Plugin {
         String color;
         String hatId = "none";
         String visorId = "standard";
+        String petId = "none";
         boolean isHost;
         boolean ready;
         boolean micEnabled;
@@ -671,6 +672,7 @@ public class LanHostPlugin extends Plugin {
                 String reqColor = msg.optString("color", "");
                 String hatId = clampStr(msg.optString("hatId", "none"), 24);
                 String visorId = clampStr(msg.optString("visorId", "standard"), 24);
+                String petId = clampStr(msg.optString("petId", "none"), 24);
                 String code = generateRoomCode();
                 ConnectedPlayer p = new ConnectedPlayer();
                 p.id = client.clientId;
@@ -678,6 +680,7 @@ public class LanHostPlugin extends Plugin {
                 p.color = reqColor.startsWith("#") ? clampStr(reqColor, 16) : PALETTE[0];
                 p.hatId = hatId;
                 p.visorId = visorId;
+                p.petId = petId;
                 p.isHost = true;
                 p.ready = true;
                 p.client = client;
@@ -708,6 +711,7 @@ public class LanHostPlugin extends Plugin {
                 String reqColor = msg.optString("color", "");
                 String hatId = clampStr(msg.optString("hatId", "none"), 24);
                 String visorId = clampStr(msg.optString("visorId", "standard"), 24);
+                String petId = clampStr(msg.optString("petId", "none"), 24);
                 GameRoom room = rooms.get(code);
                 if (room == null) {
                     sendError(client, "Room not found. Check the 4-letter code.");
@@ -727,6 +731,7 @@ public class LanHostPlugin extends Plugin {
                 p.color = pickAvailableColor(room, reqColor);
                 p.hatId = hatId;
                 p.visorId = visorId;
+                p.petId = petId;
                 p.isHost = false;
                 p.ready = true;
                 p.client = client;
@@ -782,6 +787,24 @@ public class LanHostPlugin extends Plugin {
                 JSONObject out = new JSONObject();
                 out.put("type", "room:settings");
                 out.put("noBots", room.noBots);
+                broadcastRoom(room, out, null);
+                return;
+            }
+
+            if ("player:update_look".equals(type)) {
+                ConnectedPlayer p = room.players.get(client.clientId);
+                if (p == null) return;
+                String newName = msg.optString("name", "").trim();
+                if (!newName.isEmpty()) p.name = clampStr(newName, 18);
+                String newColor = msg.optString("color", "");
+                if (newColor.startsWith("#")) p.color = clampStr(newColor, 16);
+                if (msg.has("hatId")) p.hatId = clampStr(msg.optString("hatId", "none"), 24);
+                if (msg.has("visorId")) p.visorId = clampStr(msg.optString("visorId", "standard"), 24);
+                if (msg.has("petId")) p.petId = clampStr(msg.optString("petId", "none"), 24);
+                JSONObject out = new JSONObject();
+                out.put("type", "room:players");
+                out.put("hostId", room.hostId);
+                out.put("players", serializePlayers(room));
                 broadcastRoom(room, out, null);
                 return;
             }
@@ -920,6 +943,7 @@ public class LanHostPlugin extends Plugin {
                 o.put("color", p.color);
                 o.put("hatId", p.hatId);
                 o.put("visorId", p.visorId);
+                o.put("petId", p.petId);
                 o.put("isHost", p.isHost);
                 o.put("ready", p.ready);
                 o.put("micEnabled", p.micEnabled);

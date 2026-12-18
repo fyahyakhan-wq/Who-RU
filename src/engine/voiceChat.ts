@@ -26,6 +26,7 @@ const RTC_CONFIG: RTCConfiguration = {
 class VoiceChatManager {
   private peers = new Map<string, PeerRecord>();
   private localStream: MediaStream | null = null;
+  private localTrackIds = new Set<string>();
   private localId = '';
   private micEnabled = false;
   private audioCtx: AudioContext | null = null;
@@ -75,14 +76,25 @@ class VoiceChatManager {
       }
 
       if (!this.localStream) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
+        try {
+          this.localStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+        } catch {
+          this.localStream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: false,
+          });
+        }
+        this.localTrackIds.clear();
+        for (const t of this.localStream.getAudioTracks()) {
+          this.localTrackIds.add(t.id);
+        }
         this.startVad(this.localStream);
       }
 
@@ -90,13 +102,33 @@ class VoiceChatManager {
         track.enabled = true;
       }
 
-      // Attach audio track to existing peers if not already attached
+      // Upgrade existing audio transceiver cleanly (avoids duplicate senders/echo)
       const audioTrack = this.localStream.getAudioTracks()[0];
       if (audioTrack) {
         for (const [, rec] of this.peers.entries()) {
-          const hasSender = rec.pc.getSenders().some((s) => s.track && s.track.kind === 'audio');
-          if (!hasSender) {
-            rec.pc.addTrack(audioTrack, this.localStream);
+          const transceivers = rec.pc.getTransceivers?.() || [];
+          const audioTr = transceivers.find(
+            (tr) => tr.receiver?.track?.kind === 'audio' || tr.sender?.track?.kind === 'audio',
+          );
+          if (audioTr) {
+            try {
+              if (audioTr.direction !== 'sendrecv') {
+                audioTr.direction = 'sendrecv';
+              }
+              if (audioTr.sender.track !== audioTrack) {
+                await audioTr.sender.replaceTrack(audioTrack);
+              }
+            } catch {
+              const hasSender = rec.pc.getSenders().some((s) => s.track && s.track.kind === 'audio');
+              if (!hasSender) {
+                rec.pc.addTrack(audioTrack, this.localStream);
+              }
+            }
+          } else {
+            const hasSender = rec.pc.getSenders().some((s) => s.track && s.track.kind === 'audio');
+            if (!hasSender) {
+              rec.pc.addTrack(audioTrack, this.localStream);
+            }
           }
         }
       }
@@ -201,6 +233,8 @@ class VoiceChatManager {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     const audioEl = document.createElement('audio');
     audioEl.autoplay = true;
+    audioEl.muted = false;
+    audioEl.volume = 1;
     audioEl.setAttribute('playsinline', 'true');
     audioEl.style.display = 'none';
     document.body.appendChild(audioEl);
@@ -234,7 +268,11 @@ class VoiceChatManager {
     };
 
     pc.ontrack = (event) => {
-      const stream = event.streams[0] || new MediaStream([event.track]);
+      if (!event.track || event.track.kind !== 'audio') return;
+      if (peerId === this.localId || this.localTrackIds.has(event.track.id)) return;
+      const incoming = event.streams[0];
+      if (incoming && this.localStream && incoming.id === this.localStream.id) return;
+      const stream = incoming || new MediaStream([event.track]);
       if (audioEl.srcObject !== stream) {
         audioEl.srcObject = stream;
         void audioEl.play().catch(() => {});

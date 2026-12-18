@@ -1,14 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { HatId, VisorId } from '../types/game';
-import { createCharacterModel, type CharacterRig } from '../engine/characterBuilder';
+import type { HatId, PetId, VisorId } from '../types/game';
+import { createCharacterModel, createPetModel, type CharacterRig } from '../engine/characterBuilder';
 
 interface CharacterPreview3DProps {
   playerName: string;
   skinColor: string;
   hatId: HatId;
   visorId: VisorId;
+  petId?: PetId;
   hintText?: string;
 }
 
@@ -17,17 +18,20 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   skinColor,
   hatId,
   visorId,
+  petId = 'none',
   hintText,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigSlotRef = useRef<{
     stage: THREE.Group;
     currentRig: CharacterRig | null;
-    updateModel: (name: string, color: string, hat: HatId, visor: VisorId) => void;
+    currentPet: THREE.Group | null;
+    currentPetId: PetId;
+    updateModel: (name: string, color: string, hat: HatId, visor: VisorId, pet: PetId) => void;
   } | null>(null);
 
-  const propsRef = useRef({ playerName, skinColor, hatId, visorId });
-  propsRef.current = { playerName, skinColor, hatId, visorId };
+  const propsRef = useRef({ playerName, skinColor, hatId, visorId, petId });
+  propsRef.current = { playerName, skinColor, hatId, visorId, petId };
 
   useEffect(() => {
     const container = mountRef.current;
@@ -127,11 +131,17 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       });
     };
 
-    const updateModel = (name: string, color: string, hat: HatId, visor: VisorId) => {
+    const updateModel = (name: string, color: string, hat: HatId, visor: VisorId, pet: PetId) => {
       if (rigSlotRef.current?.currentRig) {
         const old = rigSlotRef.current.currentRig.group;
         stage.remove(old);
         disposeGroup(old);
+      }
+      if (rigSlotRef.current?.currentPet) {
+        const oldPet = rigSlotRef.current.currentPet;
+        stage.remove(oldPet);
+        disposeGroup(oldPet);
+        rigSlotRef.current.currentPet = null;
       }
       const nextRig = createCharacterModel(name || 'Captain', color, 'captain', {
         hatId: hat,
@@ -140,20 +150,32 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       });
       nextRig.nameSprite.visible = false;
       nextRig.group.rotation.y = 0.22;
+      nextRig.group.position.x = pet !== 'none' ? -0.14 : 0;
       stage.add(nextRig.group);
+
+      const nextPet = createPetModel(pet);
+      if (nextPet) {
+        nextPet.position.set(0.54, nextPet.position.y, 0.16);
+        stage.add(nextPet);
+      }
+
       if (rigSlotRef.current) {
         rigSlotRef.current.currentRig = nextRig;
+        rigSlotRef.current.currentPet = nextPet;
+        rigSlotRef.current.currentPetId = pet;
       }
     };
 
     rigSlotRef.current = {
       stage,
       currentRig: null,
+      currentPet: null,
+      currentPetId: 'none',
       updateModel,
     };
 
     const p = propsRef.current;
-    updateModel(p.playerName, p.skinColor, p.hatId, p.visorId);
+    updateModel(p.playerName, p.skinColor, p.hatId, p.visorId, p.petId);
 
     // Interactive 360 drag rotation
     let isDragging = false;
@@ -224,6 +246,14 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       if (rigSlotRef.current?.currentRig) {
         rigSlotRef.current.currentRig.headGroup.rotation.y = Math.sin(elapsed * 1.1) * 0.14;
       }
+      if (rigSlotRef.current?.currentPet) {
+        const pid = rigSlotRef.current.currentPetId;
+        const flying = pid === 'parrot' || pid === 'brass_drone' || pid === 'mini_kraken';
+        rigSlotRef.current.currentPet.position.y = flying
+          ? 0.92 + Math.sin(elapsed * 3.1) * 0.08
+          : Math.abs(Math.sin(elapsed * 3.4)) * 0.04;
+        rigSlotRef.current.currentPet.rotation.y = Math.sin(elapsed * 1.2) * 0.25;
+      }
 
       renderer.render(scene, camera);
       if (isSoftwareGl) {
@@ -247,6 +277,9 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       if (rigSlotRef.current?.currentRig) {
         disposeGroup(rigSlotRef.current.currentRig.group);
       }
+      if (rigSlotRef.current?.currentPet) {
+        disposeGroup(rigSlotRef.current.currentPet);
+      }
       disposeGroup(turntable);
       timer.dispose();
       rigSlotRef.current = null;
@@ -258,8 +291,8 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   }, []);
 
   useEffect(() => {
-    rigSlotRef.current?.updateModel(playerName, skinColor, hatId, visorId);
-  }, [playerName, skinColor, hatId, visorId]);
+    rigSlotRef.current?.updateModel(playerName, skinColor, hatId, visorId, petId);
+  }, [playerName, skinColor, hatId, visorId, petId]);
 
   return (
     <div className="relative w-full h-48 sm:h-64 rounded-xl overflow-hidden bg-[#070d18] border border-[#d4a353]/40 select-none">

@@ -6,10 +6,11 @@ import {
   updateDoc,
   type Timestamp,
 } from 'firebase/firestore';
-import type { HatId, VisorId } from '../types/game';
+import type { HatId, PetId, VisorId } from '../types/game';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   HAT_OPTIONS,
+  PET_OPTIONS,
   SKIN_COLOR_OPTIONS,
   VISOR_OPTIONS,
   type PlayerProfile,
@@ -18,12 +19,14 @@ import {
 const VALID_SKIN_SET = new Set(SKIN_COLOR_OPTIONS.map((c) => c.hex.toLowerCase()));
 const VALID_HAT_SET = new Set<string>(HAT_OPTIONS.map((h) => h.id));
 const VALID_VISOR_SET = new Set<string>(VISOR_OPTIONS.map((v) => v.id));
+const VALID_PET_SET = new Set<string>(PET_OPTIONS.map((p) => p.id));
 
 interface CloudUserProfileDoc {
   uid: string;
   displayName: string;
   photoUrl?: string;
   xp: number;
+  coins?: number;
   matchesPlayed: number;
   wins: number;
   kills: number;
@@ -31,6 +34,8 @@ interface CloudUserProfileDoc {
   skinColor: string;
   hatId: string;
   visorId: string;
+  petId?: string;
+  ownedItems?: string[];
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -54,6 +59,22 @@ function sanitizeHatId(id: string): HatId {
 
 function sanitizeVisorId(id: string): VisorId {
   return (VALID_VISOR_SET.has(id) ? id : 'standard') as VisorId;
+}
+
+function sanitizePetId(id?: string): PetId {
+  return (id && VALID_PET_SET.has(id) ? id : 'none') as PetId;
+}
+
+function sanitizeOwnedItems(list?: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const clean: string[] = [];
+  for (const item of list) {
+    if (typeof item === 'string' && item.length <= 48 && !clean.includes(item)) {
+      clean.push(item);
+      if (clean.length >= 120) break;
+    }
+  }
+  return clean;
 }
 
 function clampStat(val: number, max: number): number {
@@ -83,6 +104,7 @@ export async function loadOrCreateCloudProfile(params: {
       );
       const cleanProfile: PlayerProfile = {
         xp: clampStat(params.localProfile.xp, 10000000),
+        coins: clampStat(params.localProfile.coins ?? 120, 10000000),
         matchesPlayed: clampStat(params.localProfile.matchesPlayed, 1000000),
         wins: clampStat(params.localProfile.wins, 1000000),
         kills: clampStat(params.localProfile.kills, 1000000),
@@ -90,12 +112,15 @@ export async function loadOrCreateCloudProfile(params: {
         skinColor: sanitizeSkinColor(params.localProfile.skinColor),
         hatId: sanitizeHatId(params.localProfile.hatId),
         visorId: sanitizeVisorId(params.localProfile.visorId),
+        petId: sanitizePetId(params.localProfile.petId),
+        ownedItems: sanitizeOwnedItems(params.localProfile.ownedItems),
       };
 
       const payload: Record<string, unknown> = {
         uid: params.uid,
         displayName,
         xp: cleanProfile.xp,
+        coins: cleanProfile.coins,
         matchesPlayed: cleanProfile.matchesPlayed,
         wins: cleanProfile.wins,
         kills: cleanProfile.kills,
@@ -103,6 +128,8 @@ export async function loadOrCreateCloudProfile(params: {
         skinColor: cleanProfile.skinColor,
         hatId: cleanProfile.hatId,
         visorId: cleanProfile.visorId,
+        petId: cleanProfile.petId,
+        ownedItems: cleanProfile.ownedItems,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -115,9 +142,16 @@ export async function loadOrCreateCloudProfile(params: {
     }
 
     const data = snap.data() as CloudUserProfileDoc;
-    // Merge higher stats if guest earned XP right before logging in
+    const mergedOwned = sanitizeOwnedItems([
+      ...(data.ownedItems || []),
+      ...(params.localProfile.ownedItems || []),
+    ]);
     const mergedProfile: PlayerProfile = {
       xp: Math.max(clampStat(data.xp, 10000000), clampStat(params.localProfile.xp, 10000000)),
+      coins: Math.max(
+        clampStat(data.coins ?? 120, 10000000),
+        clampStat(params.localProfile.coins ?? 0, 10000000),
+      ),
       matchesPlayed: Math.max(
         clampStat(data.matchesPlayed, 1000000),
         clampStat(params.localProfile.matchesPlayed, 1000000),
@@ -131,6 +165,8 @@ export async function loadOrCreateCloudProfile(params: {
       skinColor: sanitizeSkinColor(data.skinColor),
       hatId: sanitizeHatId(data.hatId),
       visorId: sanitizeVisorId(data.visorId),
+      petId: sanitizePetId(data.petId || params.localProfile.petId),
+      ownedItems: mergedOwned,
     };
 
     const resolvedName = sanitizeDisplayName(
@@ -139,14 +175,17 @@ export async function loadOrCreateCloudProfile(params: {
 
     if (
       mergedProfile.xp > clampStat(data.xp, 10000000) ||
-      mergedProfile.matchesPlayed > clampStat(data.matchesPlayed, 1000000)
+      mergedProfile.coins > clampStat(data.coins ?? 0, 10000000) ||
+      mergedOwned.length > (data.ownedItems || []).length
     ) {
       await updateDoc(ref, {
         xp: mergedProfile.xp,
+        coins: mergedProfile.coins,
         matchesPlayed: mergedProfile.matchesPlayed,
         wins: mergedProfile.wins,
         kills: mergedProfile.kills,
         tasksDone: mergedProfile.tasksDone,
+        ownedItems: mergedOwned,
         updatedAt: serverTimestamp(),
       });
     }
@@ -173,6 +212,7 @@ export async function saveCloudProfileUpdate(params: {
   const patch: Record<string, unknown> = {
     displayName: sanitizeDisplayName(params.displayName),
     xp: clampStat(params.profile.xp, 10000000),
+    coins: clampStat(params.profile.coins ?? 0, 10000000),
     matchesPlayed: clampStat(params.profile.matchesPlayed, 1000000),
     wins: clampStat(params.profile.wins, 1000000),
     kills: clampStat(params.profile.kills, 1000000),
@@ -180,6 +220,8 @@ export async function saveCloudProfileUpdate(params: {
     skinColor: sanitizeSkinColor(params.profile.skinColor),
     hatId: sanitizeHatId(params.profile.hatId),
     visorId: sanitizeVisorId(params.profile.visorId),
+    petId: sanitizePetId(params.profile.petId),
+    ownedItems: sanitizeOwnedItems(params.profile.ownedItems),
     updatedAt: serverTimestamp(),
   };
 

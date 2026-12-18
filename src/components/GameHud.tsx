@@ -8,9 +8,15 @@ import {
   Flame,
   Mic,
   MicOff,
+  Pause,
+  Play,
+  Power,
+  Settings,
   Shield,
   Skull,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -61,6 +67,12 @@ interface GameHudProps {
   onToggleMic: () => void;
   touchControls: boolean;
   mobileMoveRef: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
+  paused: boolean;
+  onTogglePause: () => void;
+  muted: boolean;
+  onToggleMute: () => void;
+  onOpenSettings: () => void;
+  onQuitGame: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -94,6 +106,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleMic,
   touchControls,
   mobileMoveRef,
+  paused,
+  onTogglePause,
+  muted,
+  onToggleMute,
+  onOpenSettings,
+  onQuitGame,
 }) => {
   const t = useT(language);
   const mapDef = getMapDefinition(mapId);
@@ -203,6 +221,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#d4a353] uppercase tracking-wider">
                   {t.xpEarnedTitle}: +{xpReward.totalEarned} XP
+                  {xpReward.coinsEarned ? (
+                    <span className="ml-2 text-amber-300">· +{xpReward.coinsEarned} Coins</span>
+                  ) : null}
                 </span>
                 <span className="text-xs font-mono-tabular font-bold text-white">
                   Lv.{lvInfo.level} · {language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
@@ -268,27 +289,45 @@ export const GameHud: React.FC<GameHudProps> = ({
   if (phase !== 'playing' || !localPlayer) return null;
 
   const roleDef = ROLES[localPlayer.role];
-  const completedCount = tasks.filter((tk) => tk.completed).length;
-  const taskPct = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0;
+  const myAssigned =
+    localPlayer.assignedTaskIds && localPlayer.assignedTaskIds.length > 0
+      ? new Set(localPlayer.assignedTaskIds)
+      : null;
+  const visibleTasks =
+    localPlayer.team === 'crewmate' && myAssigned
+      ? tasks.filter((tk) => myAssigned.has(tk.id))
+      : tasks;
+  const completedCount = visibleTasks.filter((tk) => tk.completed).length;
+  const taskPct = visibleTasks.length ? Math.round((completedCount / visibleTasks.length) * 100) : 0;
   const commsJammed = sabotage.active === 'comms' && localPlayer.team === 'crewmate';
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
-      {/* Top-Left: Room Location & Player Role */}
+      {/* Top-Left: Room Location, Pause Button & Player Role */}
       <div className="absolute top-2 left-2 sm:top-4 sm:left-4 flex flex-col gap-1.5 sm:gap-2">
-        <div className="px-2.5 py-1.5 sm:px-4 sm:py-2 bg-[#070b12]/88 border border-white/12 rounded-lg flex items-center gap-2 sm:gap-3">
-          <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#d4a353] shrink-0" />
-          <div className="text-[11px] sm:text-xs min-w-0">
-            <p className="font-semibold text-white truncate max-w-[140px] sm:max-w-none">
-              {language === 'ur' ? roomNameUr : roomNameEn}
-            </p>
-            <p className="text-slate-400 truncate max-w-[140px] sm:max-w-none">
-              <span style={{ color: roleDef.color }} className="font-semibold">
-                {language === 'ur' ? roleDef.nameUr : roleDef.nameEn}
-              </span>
-              {!localPlayer.alive && ' · Ghost'}
-              {localPlayer.disguisedAsId && ' · Disguised'}
-            </p>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onTogglePause}
+            aria-label="Pause"
+            className="pointer-events-auto p-2 bg-[#070b12]/90 border border-[#d4a353]/45 rounded-lg text-[#d4a353] hover:bg-[#141e30]"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+          <div className="px-2.5 py-1.5 sm:px-4 sm:py-2 bg-[#070b12]/88 border border-white/12 rounded-lg flex items-center gap-2 sm:gap-3">
+            <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#d4a353] shrink-0" />
+            <div className="text-[11px] sm:text-xs min-w-0">
+              <p className="font-semibold text-white truncate max-w-[125px] sm:max-w-none">
+                {language === 'ur' ? roomNameUr : roomNameEn}
+              </p>
+              <p className="text-slate-400 truncate max-w-[125px] sm:max-w-none">
+                <span style={{ color: roleDef.color }} className="font-semibold">
+                  {language === 'ur' ? roleDef.nameUr : roleDef.nameEn}
+                </span>
+                {!localPlayer.alive && ' · Ghost'}
+                {localPlayer.disguisedAsId && ' · Disguised'}
+              </p>
+            </div>
           </div>
         </div>
 
@@ -297,7 +336,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="flex justify-between text-[11px] sm:text-xs">
             <span className="font-semibold text-slate-200">{t.tasksHeader}</span>
             <span className="font-mono-tabular text-[#d4a353]">
-              {commsJammed ? 'JAMMED' : `${completedCount}/${tasks.length}`}
+              {commsJammed ? 'JAMMED' : `${completedCount}/${visibleTasks.length}`}
             </span>
           </div>
           <div className="w-full h-1.5 sm:h-2 bg-[#141d2e] rounded-full overflow-hidden">
@@ -331,9 +370,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             />
           ))}
 
-          {/* Pending Tasks */}
+          {/* Pending Assigned Tasks */}
           {!commsJammed &&
-            tasks
+            visibleTasks
               .filter((tk) => !tk.completed)
               .map((tk) => (
                 <circle key={tk.id} cx={tk.x} cy={tk.z} r="2.0" fill="#38bdf8" />
@@ -623,6 +662,63 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="truncate">{p.name}</span>
                   </button>
                 ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ESC Pause Menu Overlay */}
+      {paused && (
+        <div className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center bg-[#04070d]/82 backdrop-blur-sm px-4">
+          <div className="w-full max-w-sm bg-[#0c1320] border border-[#d4a353]/50 rounded-2xl p-6 space-y-4 text-center">
+            <div>
+              <h2 className="font-display text-2xl font-extrabold text-[#f4efe6] tracking-wide">
+                {language === 'ur' ? 'Game Paused' : 'PAUSED'}
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                {language === 'ur' ? 'ESC dabayein resume karne ke liye' : 'Press ESC anytime to resume'}
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <button
+                onClick={onTogglePause}
+                className="w-full py-2.5 px-4 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] text-sm flex items-center justify-center gap-2"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {language === 'ur' ? 'Wapas Khelein (Resume)' : 'Resume Match'}
+              </button>
+              <button
+                onClick={onToggleMute}
+                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-slate-200 font-semibold rounded-lg hover:border-[#d4a353] text-sm flex items-center justify-center gap-2"
+              >
+                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                {muted
+                  ? language === 'ur'
+                    ? 'Awaz On Karein'
+                    : 'Unmute Audio'
+                  : language === 'ur'
+                    ? 'Awaz Band Karein'
+                    : 'Mute Audio'}
+              </button>
+              <button
+                onClick={onOpenSettings}
+                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-slate-200 font-semibold rounded-lg hover:border-[#d4a353] text-sm flex items-center justify-center gap-2"
+              >
+                <Settings className="w-4 h-4 text-[#d4a353]" />
+                {language === 'ur' ? 'Options / Settings' : 'Options & Controls'}
+              </button>
+              <button
+                onClick={onReturnToMenu}
+                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-amber-200 font-semibold rounded-lg hover:border-amber-400 text-sm"
+              >
+                {language === 'ur' ? 'Main Menu par Jayein' : 'Return to Main Menu'}
+              </button>
+              <button
+                onClick={onQuitGame}
+                className="w-full py-2.5 px-4 bg-rose-950/75 border border-rose-500/45 text-rose-200 font-semibold rounded-lg hover:bg-rose-900 text-sm flex items-center justify-center gap-2"
+              >
+                <Power className="w-4 h-4" />
+                {language === 'ur' ? 'Game Band Karein (Quit)' : 'Quit Game'}
+              </button>
             </div>
           </div>
         </div>

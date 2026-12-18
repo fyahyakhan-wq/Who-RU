@@ -9,6 +9,7 @@ import type {
   MapId,
   MatchConfig,
   MeetingState,
+  PetId,
   PlayerState,
   PublicRoomSummary,
   RoleId,
@@ -20,12 +21,23 @@ import type {
 } from './types/game';
 import { PLAYER_PALETTE, ROLES } from './types/game';
 import { getMapDefinition, getRoomAt } from './engine/shipLayout';
-import { assignRoles, createInitialBotBrains, generateBotMeetingChat, stepBots, type BotBrainState } from './engine/botLogic';
+import {
+  assignRoles,
+  createInitialBotBrains,
+  generateBotMeetingChat,
+  recordKillWitnesses,
+  stepBots,
+  type BotBrainState,
+} from './engine/botLogic';
 import {
   SKIN_COLOR_OPTIONS,
   awardMatchXp,
+  getLevelInfo,
+  isCosmeticUnlocked,
   loadPlayerProfile,
+  makeItemKey,
   savePlayerProfile,
+  type CosmeticKind,
   type PlayerProfile,
 } from './engine/progression';
 import { soundEngine } from './engine/audio';
@@ -38,7 +50,13 @@ import { voiceChat } from './engine/voiceChat';
 import { globalOnlineClient } from './engine/globalOnlineClient';
 import { TRANSLATIONS } from './i18n/translations';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, signInWithGoogleAccount, signOutAccount } from './firebase';
+import {
+  auth,
+  createEmailAccount,
+  signInWithEmailAccount,
+  signInWithGoogleAccount,
+  signOutAccount,
+} from './firebase';
 import { loadOrCreateCloudProfile, saveCloudProfileUpdate } from './engine/cloudProfile';
 import {
   discoverMobileLanHosts,
@@ -199,6 +217,32 @@ export default function App() {
     }
   }, []);
 
+  const handleEmailSignIn = useCallback(async (email: string, pass: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithEmailAccount(email, pass);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Email sign-in failed.';
+      setAuthError(msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const handleEmailSignUp = useCallback(async (email: string, pass: string, name: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await createEmailAccount(email, pass, name);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Account creation failed.';
+      setAuthError(msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
   const handleSignOut = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
@@ -209,6 +253,33 @@ export default function App() {
     } finally {
       setAuthBusy(false);
     }
+  }, []);
+
+  const handleQuitGame = useCallback(() => {
+    soundEngine.stopOceanAmbience();
+    voiceChat.leaveAll();
+    const w = window as unknown as {
+      whoRuElectron?: { quitApp?: () => Promise<unknown> };
+      Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } };
+    };
+    if (w.whoRuElectron?.quitApp) {
+      void w.whoRuElectron.quitApp();
+      return;
+    }
+    if (w.Capacitor?.Plugins?.App?.exitApp) {
+      try {
+        w.Capacitor.Plugins.App.exitApp();
+        return;
+      } catch {
+        // fall through to window.close
+      }
+    }
+    try {
+      window.close();
+    } catch {
+      // ignore browser restrictions
+    }
+    setPhase('quit');
   }, []);
 
   const updateSettings = useCallback(
@@ -269,6 +340,10 @@ export default function App() {
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [meetingChat, setMeetingChat] = useState<ChatMessage[]>([]);
   const [gameOver, setGameOver] = useState<GameOverSummary | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [lobbyWardrobeOpen, setLobbyWardrobeOpen] = useState(false);
+  const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
+  const lobbyRemotePosRef = useRef<Map<string, { x: number; z: number; yaw: number; speed: number }>>(new Map());
 
   // Multiplayer WebSocket (LAN/Hotspot), Global Cloud Relay & Voice Chat State
   const wsRef = useRef<WebSocket | null>(null);
@@ -303,8 +378,19 @@ export default function App() {
   const getApiOrigin = useCallback((customUrl: string) => {
     const trimmed = customUrl.trim().replace(/\/+$/, '');
     if (!trimmed) return '';
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-    return `http://${trimmed}`;
+    const withProto =
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
+        ? trimmed
+        : `http://${trimmed}`;
+    try {
+      const u = new URL(withProto);
+      if (!u.port && /^(\d{1,3}\.){3}\d{1,3}$/.test(u.hostname)) {
+        u.port = '3000';
+      }
+      return u.origin;
+    } catch {
+      return withProto;
+    }
   }, []);
 
   const scanHotspotHosts = useCallback(async (): Promise<DiscoveredLanHost[]> => {
@@ -448,10 +534,28 @@ export default function App() {
         const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
         wsUrl = `${proto}://${window.location.host}/ws`;
       }
+      let settled = false;
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
+      const connTimer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          wsConnectPromiseRef.current = null;
+          wsPendingQueueRef.current = [];
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error('Hotspot WebSocket timeout'));
+        }
+      }, 4500);
+
       ws.onopen = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(connTimer);
         wsConnectPromiseRef.current = null;
         while (wsPendingQueueRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
           const next = wsPendingQueueRef.current.shift();
@@ -460,11 +564,20 @@ export default function App() {
         resolve(ws);
       };
       ws.onerror = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(connTimer);
         wsConnectPromiseRef.current = null;
         wsPendingQueueRef.current = [];
         reject(new Error('WebSocket connection failed'));
       };
       ws.onclose = () => {
+        window.clearTimeout(connTimer);
+        if (!settled) {
+          settled = true;
+          wsConnectPromiseRef.current = null;
+          reject(new Error('WebSocket closed before opening'));
+        }
         wsConnectPromiseRef.current = null;
         if (wsRef.current === ws) {
           wsRef.current = null;
@@ -499,6 +612,63 @@ export default function App() {
       wsPendingQueueRef.current.push(serialized);
     }
   }, []);
+
+  useEffect(() => {
+    lobbyPlayersRef.current = lobbyPlayers;
+  }, [lobbyPlayers]);
+
+  const handleBuyOrEquipCosmetic = useCallback(
+    (kind: CosmeticKind, id: string, price: number, unlockLevel: number): boolean => {
+      const curr = profileRef.current;
+      const unlocked = isCosmeticUnlocked(curr, kind, id, unlockLevel, price);
+      if (!unlocked) {
+        if (curr.coins < price) return false;
+      }
+      const key = makeItemKey(kind, id);
+      const nextOwned =
+        !unlocked && price > 0 && !curr.ownedItems.includes(key)
+          ? [...curr.ownedItems, key]
+          : curr.ownedItems;
+      const nextCoins = !unlocked ? Math.max(0, curr.coins - price) : curr.coins;
+      const patch: Partial<PlayerProfile> = {
+        coins: nextCoins,
+        ownedItems: nextOwned,
+      };
+      if (kind === 'skin') patch.skinColor = id;
+      else if (kind === 'hat') patch.hatId = id as HatId;
+      else if (kind === 'visor') patch.visorId = id as VisorId;
+      else if (kind === 'pet') patch.petId = id as PetId;
+
+      const nextProfile: PlayerProfile = { ...curr, ...patch };
+      updateProfile(patch);
+
+      if (phase === 'lobby' && lobbyCode) {
+        safeSendWs({
+          type: 'player:update_look',
+          name: settingsRef.current.playerName || 'Sailor',
+          color: nextProfile.skinColor,
+          hatId: nextProfile.hatId,
+          visorId: nextProfile.visorId,
+          petId: nextProfile.petId,
+        });
+        setLobbyPlayers((prev) =>
+          prev.map((lp) =>
+            lp.id === wsClientIdRef.current
+              ? {
+                  ...lp,
+                  color: nextProfile.skinColor,
+                  hatId: nextProfile.hatId,
+                  visorId: nextProfile.visorId,
+                  petId: nextProfile.petId,
+                }
+              : lp,
+          ),
+        );
+      }
+      return true;
+    },
+    [lobbyCode, phase, safeSendWs, updateProfile],
+  );
 
   useEffect(() => {
     voiceChat.configure({
@@ -553,6 +723,7 @@ export default function App() {
         colorName: string;
         hatId?: HatId;
         visorId?: VisorId;
+        petId?: PetId;
         isBot: boolean;
         role: RoleId;
         team: 'crewmate' | 'imposter';
@@ -571,6 +742,11 @@ export default function App() {
 
       const players: PlayerState[] = assignments.map((a) => {
         const spawn = mapDef.saloonSpawns[a.seatIndex % mapDef.saloonSpawns.length];
+        // Give each player their own distinct randomized subset of tasks
+        const allTaskIds = mapDef.tasks.map((tk) => tk.id);
+        const perPlayerCount = Math.min(allTaskIds.length, 4);
+        const shuffledIds = [...allTaskIds].sort(() => Math.random() - 0.5);
+        const assignedTaskIds = shuffledIds.slice(0, perPlayerCount);
         return {
           id: a.id,
           name: a.name,
@@ -578,6 +754,7 @@ export default function App() {
           colorName: a.colorName,
           hatId: a.hatId || 'none',
           visorId: a.visorId || 'standard',
+          petId: a.petId || 'none',
           isBot: a.isBot,
           isLocal: a.id === myId,
           role: a.role,
@@ -592,9 +769,16 @@ export default function App() {
           pitch: 0,
           speed: 0,
           inVent: false,
-          killCooldown: a.role === 'assassin' ? 10 : 14,
+          killCooldown: a.isBot
+            ? a.role === 'assassin'
+              ? 24
+              : 32
+            : a.role === 'assassin'
+              ? 12
+              : 18,
           abilityCooldown: 4,
           tasksCompleted: 0,
+          assignedTaskIds,
           seatIndex: a.seatIndex,
         };
       });
@@ -602,7 +786,7 @@ export default function App() {
       playersRef.current = players;
       bodiesRef.current = [];
       tasksRef.current = mapDef.tasks.map((tk) => ({ ...tk, completed: false }));
-      sabotageRef.current = { active: 'none', timer: 0, cooldown: 8, fixPoints: [] };
+      sabotageRef.current = { active: 'none', timer: 0, cooldown: 10, fixPoints: [] };
       botBrainsRef.current = createInitialBotBrains(players, mapId);
       matchElapsedRef.current = 0;
       localKillsRef.current = 0;
@@ -611,6 +795,8 @@ export default function App() {
       const imposter = players.find((p) => p.team === 'imposter') || players[4];
       setCinematicKillerSeat(imposter.seatIndex);
       setIntroPhase(1);
+      setPaused(false);
+      setLobbyWardrobeOpen(false);
       setGameOver(null);
       setMeeting(null);
       setActiveTask(null);
@@ -658,6 +844,7 @@ export default function App() {
           colorName: pal.name,
           hatId: isLocal ? profile.hatId : BOT_HATS[idx % BOT_HATS.length],
           visorId: isLocal ? profile.visorId : BOT_VISORS[idx % BOT_VISORS.length],
+          petId: isLocal ? profile.petId : 'none',
           isBot: !isLocal,
           role: r.role,
           team: r.team,
@@ -696,6 +883,7 @@ export default function App() {
               color: profile.skinColor,
               hatId: profile.hatId,
               visorId: profile.visorId,
+              petId: profile.petId,
             },
             selectedMapId,
           );
@@ -731,6 +919,7 @@ export default function App() {
           color: profile.skinColor,
           hatId: profile.hatId,
           visorId: profile.visorId,
+          petId: profile.petId,
           mode: 'lan',
           mapId: selectedMapId,
         });
@@ -746,6 +935,7 @@ export default function App() {
       profile.skinColor,
       profile.hatId,
       profile.visorId,
+      profile.petId,
       selectedMapId,
     ],
   );
@@ -774,6 +964,7 @@ export default function App() {
             color: profile.skinColor,
             hatId: profile.hatId,
             visorId: profile.visorId,
+            petId: profile.petId,
           });
           setGlobalCloudReady(true);
         } catch {
@@ -803,14 +994,12 @@ export default function App() {
           } else if (serverBaseUrl.trim() && !/^http:\/\/127\.0\.0\.1:3000\/?$/i.test(serverBaseUrl.trim())) {
             connectUrl = serverBaseUrl.trim();
           } else {
-            const hosts = discoveredHosts.length > 0 ? discoveredHosts : await scanHotspotHosts();
+            const hosts = await scanHotspotHosts();
             const matchByRoom = hosts.find((h) =>
               h.rooms?.some((r) => r.code.toUpperCase() === cleanCode),
             );
             if (matchByRoom) {
               connectUrl = matchByRoom.url;
-            } else if (hosts.length === 1 && hosts[0].rooms?.length > 0) {
-              connectUrl = hosts[0].url;
             }
           }
         }
@@ -836,6 +1025,7 @@ export default function App() {
           color: profile.skinColor,
           hatId: profile.hatId,
           visorId: profile.visorId,
+          petId: profile.petId,
         });
       } catch {
         setLobbyError(
@@ -846,7 +1036,6 @@ export default function App() {
       }
     },
     [
-      discoveredHosts,
       ensureWebSocket,
       publicRooms,
       safeSendWs,
@@ -857,6 +1046,7 @@ export default function App() {
       profile.skinColor,
       profile.hatId,
       profile.visorId,
+      profile.petId,
     ],
   );
 
@@ -868,12 +1058,17 @@ export default function App() {
     } else {
       safeSendWs({ type: 'room:leave' });
     }
+    if (/^http:\/\/127\.0\.0\.1:3000\/?$/i.test(serverBaseUrl.trim())) {
+      setServerBaseUrl('');
+    }
+    lobbyRemotePosRef.current.clear();
+    setLobbyWardrobeOpen(false);
     setLobbyCode(null);
     setLobbyPlayers([]);
     setLobbyImposterIds([]);
     setPhase('multiplayer_hub');
-    void fetchRoomsAndLan();
-  }, [fetchRoomsAndLan, safeSendWs]);
+    void fetchRoomsAndLan('');
+  }, [fetchRoomsAndLan, safeSendWs, serverBaseUrl]);
 
   const handleToggleNoBots = useCallback(
     (nextNoBots: boolean) => {
@@ -940,6 +1135,7 @@ export default function App() {
         colorName: pal.name,
         hatId: lp ? (lp.hatId || 'none') : BOT_HATS[idx % BOT_HATS.length],
         visorId: lp ? (lp.visorId || 'standard') : BOT_VISORS[idx % BOT_VISORS.length],
+        petId: lp ? (lp.petId || 'none') : 'none',
         isBot: !lp,
         role: r.role,
         team: r.team,
@@ -1033,6 +1229,8 @@ export default function App() {
         roomId: (room?.id === 'corridor' ? 'saloon' : room?.id) || 'saloon',
         reported: false,
       });
+
+      recordKillWitnesses(killer, target, playersRef.current, botBrainsRef.current, activeMapIdRef.current);
 
       if (killerId === localPlayerId) {
         localKillsRef.current += 1;
@@ -1205,6 +1403,7 @@ export default function App() {
           colorName: string;
           hatId?: HatId;
           visorId?: VisorId;
+          petId?: PetId;
           isBot: boolean;
           role: RoleId;
           team: 'crewmate' | 'imposter';
@@ -1214,6 +1413,12 @@ export default function App() {
         bootMatchFromAssignments(assignments, true, mapId);
       } else if (type === 'player:moved') {
         const pid = String(msg.id);
+        lobbyRemotePosRef.current.set(pid, {
+          x: Number(msg.x || 0),
+          z: Number(msg.z || 0),
+          yaw: Number(msg.yaw || 0),
+          speed: Number(msg.speed || 0),
+        });
         const p = playersRef.current.find((pl) => pl.id === pid);
         if (p) {
           p.x = Number(msg.x || 0);
@@ -1278,7 +1483,8 @@ export default function App() {
           // Trigger AI bot chat & votes naturally during voting
           const bots = playersRef.current.filter((p) => p.isBot && p.alive);
           if (nextTime === 32 || nextTime === 26 || nextTime === 20) {
-            const speaker = bots[Math.floor(Math.random() * bots.length)];
+            const witnessBot = bots.find((b) => botBrainsRef.current.get(b.id)?.witnessedKillerId);
+            const speaker = witnessBot || bots[Math.floor(Math.random() * bots.length)];
             if (speaker) {
               const text = generateBotMeetingChat(
                 speaker,
@@ -1286,6 +1492,7 @@ export default function App() {
                 bodiesRef.current,
                 settings.language,
                 activeMapIdRef.current,
+                botBrainsRef.current.get(speaker.id),
               );
               setMeetingChat((c) => [
                 ...c.slice(-40),
@@ -1301,16 +1508,25 @@ export default function App() {
             }
           }
 
-          // Bots cast votes gradually
+          // Bots cast votes gradually (eyewitnesses vote directly for the killer!)
           const updatedVotes = { ...prev.votes };
           bots.forEach((b) => {
-            if (!updatedVotes[b.id] && (nextTime < 22 && Math.random() < 0.35 || nextTime <= 3)) {
-              const aliveCandidates = playersRef.current.filter((p) => p.alive && p.id !== b.id);
-              if (Math.random() < 0.28 || aliveCandidates.length === 0) {
-                updatedVotes[b.id] = 'skip';
+            if (!updatedVotes[b.id] && ((nextTime < 22 && Math.random() < 0.35) || nextTime <= 3)) {
+              const brain = botBrainsRef.current.get(b.id);
+              const killerTarget =
+                b.team === 'crewmate' && brain?.witnessedKillerId
+                  ? playersRef.current.find((p) => p.id === brain.witnessedKillerId && p.alive)
+                  : undefined;
+              if (killerTarget) {
+                updatedVotes[b.id] = killerTarget.id;
               } else {
-                const pick = aliveCandidates[Math.floor(Math.random() * aliveCandidates.length)];
-                updatedVotes[b.id] = pick.id;
+                const aliveCandidates = playersRef.current.filter((p) => p.alive && p.id !== b.id);
+                if (Math.random() < 0.28 || aliveCandidates.length === 0) {
+                  updatedVotes[b.id] = 'skip';
+                } else {
+                  const pick = aliveCandidates[Math.floor(Math.random() * aliveCandidates.length)];
+                  updatedVotes[b.id] = pick.id;
+                }
               }
             }
           });
@@ -1404,6 +1620,7 @@ export default function App() {
   const lastSyncRef = useRef(0);
   const handleStepGameplay = useCallback(
     (dt: number) => {
+      if (paused) return;
       matchElapsedRef.current += dt;
 
       const local = playersRef.current.find((p) => p.id === localPlayerId);
@@ -1478,7 +1695,7 @@ export default function App() {
         setHudTick((v) => v + 1);
       }
     },
-    [localPlayerId, lobbyHostId, applyKill, startMeeting, checkVictory, finalizeGameOver, safeSendWs],
+    [localPlayerId, lobbyHostId, paused, applyKill, startMeeting, checkVictory, finalizeGameOver, safeSendWs],
   );
 
   // Keyboard & HUD Action Handler
@@ -1583,13 +1800,17 @@ export default function App() {
 
   // Determine 3D Viewport Mode
   const viewportMode: ViewportMode =
-    phase === 'intro_cinematic'
-      ? 'intro_cinematic'
-      : phase === 'playing'
-        ? 'playing'
-        : phase === 'meeting' || phase === 'role_reveal' || phase === 'gameover'
-          ? 'frozen'
-          : 'menu_preview';
+    phase === 'lobby'
+      ? 'lobby_room'
+      : phase === 'intro_cinematic'
+        ? 'intro_cinematic'
+        : phase === 'playing'
+          ? paused
+            ? 'frozen'
+            : 'playing'
+          : phase === 'meeting' || phase === 'role_reveal' || phase === 'gameover'
+            ? 'frozen'
+            : 'menu_preview';
 
   const localPlayer = playersRef.current.find((p) => p.id === localPlayerId);
   void hudTick; // keeps HUD reactive on cooldowns/tasks
@@ -1616,10 +1837,25 @@ export default function App() {
           setRoomNames({ en, ur });
         }}
         onActionKey={handleActionKey}
+        onPauseToggle={() => {
+          setPaused((prev) => {
+            const next = !prev;
+            if (next && document.pointerLockElement) document.exitPointerLock?.();
+            return next;
+          });
+        }}
+        onOpenLobbyWardrobe={() => setLobbyWardrobeOpen(true)}
         onPointerLockChange={setPointerLocked}
         triggerKnifeSwingRef={triggerKnifeSwingRef}
         mobileMoveRef={mobileMoveRef}
         activeTaskType={phase === 'playing' && activeTask ? activeTask.type : null}
+        lobbyPlayersRef={lobbyPlayersRef}
+        lobbyRemotePosRef={lobbyRemotePosRef}
+        onLobbyLocalMove={(x, z, yaw, speed) => {
+          if (phase === 'lobby' && lobbyCode) {
+            safeSendWs({ type: 'player:move', x, y: 0, z, yaw, speed });
+          }
+        }}
       />
 
       {/* Splash, Main Menu, Profile, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
@@ -1641,6 +1877,8 @@ export default function App() {
           authBusy={authBusy}
           authError={authError}
           onSignIn={handleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
           onSignOut={handleSignOut}
           selectedMapId={selectedMapId}
           onSelectMap={(mapId) => {
@@ -1651,8 +1889,10 @@ export default function App() {
             }
           }}
           onUpdateProfile={updateProfile}
+          onBuyOrEquipCosmetic={handleBuyOrEquipCosmetic}
           onUpdateSettings={updateSettings}
           onNavigate={setPhase}
+          onQuitGame={handleQuitGame}
           onStartSingleplayer={handleStartSingleplayer}
           lanIps={lanIps}
           publicRooms={publicRooms}
@@ -1679,6 +1919,8 @@ export default function App() {
           onToggleImposterPick={handleToggleImposterPick}
           lobbyError={lobbyError}
           lobbyChat={lobbyChat}
+          lobbyWardrobeOpen={lobbyWardrobeOpen}
+          onToggleLobbyWardrobe={setLobbyWardrobeOpen}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onLeaveRoom={handleLeaveRoom}
@@ -1750,6 +1992,7 @@ export default function App() {
           } else {
             safeSendWs({ type: 'room:leave' });
           }
+          setPaused(false);
           setLobbyCode(null);
           setLobbyPlayers([]);
           setLobbyImposterIds([]);
@@ -1761,6 +2004,21 @@ export default function App() {
         onToggleMic={handleToggleMic}
         touchControls={settings.touchControls}
         mobileMoveRef={mobileMoveRef}
+        paused={paused}
+        onTogglePause={() => {
+          setPaused((prev) => {
+            const next = !prev;
+            if (next && document.pointerLockElement) document.exitPointerLock?.();
+            return next;
+          });
+        }}
+        muted={settings.muted}
+        onToggleMute={() => updateSettings({ muted: !settings.muted })}
+        onOpenSettings={() => {
+          setPaused(false);
+          setPhase('options');
+        }}
+        onQuitGame={handleQuitGame}
       />
 
       {/* Interactive Task Mini-Game Modal */}

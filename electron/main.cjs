@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/1.3.8',
+          'User-Agent': 'WhoRU-Updater/1.3.9',
           Accept: '*/*',
           Connection: 'close',
         },
@@ -520,6 +520,11 @@ ipcMain.handle('updater:download-install', async (_event, downloadUrl) => {
     });
     throw err;
   }
+});
+
+ipcMain.handle('app:quit', () => {
+  app.quit();
+  return { ok: true };
 });
 
 app.whenReady().then(async () => {

@@ -1,4 +1,4 @@
-import type { ChatMessage, HatId, LobbyPlayer, MapId, PublicRoomSummary, VisorId } from '../types/game';
+import type { ChatMessage, HatId, LobbyPlayer, MapId, PetId, PublicRoomSummary, VisorId } from '../types/game';
 
 const TOPIC_PREFIX = 'whoru/farfx/v132';
 
@@ -320,6 +320,7 @@ export interface PlayerJoinInfo {
   color: string;
   hatId: HatId;
   visorId: VisorId;
+  petId?: PetId;
 }
 
 type InboundHandler = (msg: Record<string, unknown>) => void;
@@ -528,6 +529,7 @@ class GlobalOnlineManager {
       color: playerInfo.color || PALETTE[0],
       hatId: playerInfo.hatId || 'none',
       visorId: playerInfo.visorId || 'standard',
+      petId: playerInfo.petId || 'none',
       isHost: true,
       ready: true,
       micEnabled: false,
@@ -642,6 +644,7 @@ class GlobalOnlineManager {
           color: playerInfo.color || PALETTE[1],
           hatId: playerInfo.hatId || 'none',
           visorId: playerInfo.visorId || 'standard',
+          petId: playerInfo.petId || 'none',
         }),
       );
     }, 180);
@@ -697,6 +700,7 @@ class GlobalOnlineManager {
         color,
         hatId: (typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : 'none') as HatId,
         visorId: (typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : 'standard') as VisorId,
+        petId: (typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : 'none') as PetId,
         isHost: false,
         ready: true,
         micEnabled: false,
@@ -750,6 +754,22 @@ class GlobalOnlineManager {
         timestamp: Date.now(),
       };
       broadcast({ type: 'room:chat', message: chatMsg });
+      return;
+    }
+
+    if (type === 'player:update_look') {
+      this.hostPlayers = this.hostPlayers.map((p) => {
+        if (p.id !== senderId) return p;
+        return {
+          ...p,
+          name: typeof msg.name === 'string' && msg.name.trim() ? msg.name.trim().slice(0, 18) : p.name,
+          color: typeof msg.color === 'string' && msg.color.startsWith('#') ? msg.color.slice(0, 16) : p.color,
+          hatId: (typeof msg.hatId === 'string' ? msg.hatId.slice(0, 24) : p.hatId) as HatId,
+          visorId: (typeof msg.visorId === 'string' ? msg.visorId.slice(0, 24) : p.visorId) as VisorId,
+          petId: (typeof msg.petId === 'string' ? msg.petId.slice(0, 24) : (p.petId || 'none')) as PetId,
+        };
+      });
+      broadcast({ type: 'room:players', hostId: this.clientId, players: [...this.hostPlayers] });
       return;
     }
 
@@ -857,6 +877,24 @@ class GlobalOnlineManager {
             type: 'room:settings',
             noBots: this.roomNoBots,
           }),
+        );
+        return;
+      }
+      if (type === 'player:update_look') {
+        this.hostPlayers = this.hostPlayers.map((p) => {
+          if (p.id !== this.clientId) return p;
+          return {
+            ...p,
+            name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 18) : p.name,
+            color: typeof payload.color === 'string' && payload.color.startsWith('#') ? payload.color.slice(0, 16) : p.color,
+            hatId: (typeof payload.hatId === 'string' ? payload.hatId.slice(0, 24) : p.hatId) as HatId,
+            visorId: (typeof payload.visorId === 'string' ? payload.visorId.slice(0, 24) : p.visorId) as VisorId,
+            petId: (typeof payload.petId === 'string' ? payload.petId.slice(0, 24) : (p.petId || 'none')) as PetId,
+          };
+        });
+        this.roomSession.publish(
+          bcastTopic,
+          JSON.stringify({ type: 'room:players', hostId: this.clientId, players: [...this.hostPlayers] }),
         );
         return;
       }

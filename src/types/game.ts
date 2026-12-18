@@ -27,14 +27,30 @@ export type HatId =
   | 'chef_hat'
   | 'pirate_hat'
   | 'diving_helm'
-  | 'crown';
+  | 'crown'
+  | 'top_hat'
+  | 'viking_helm'
+  | 'halo'
+  | 'wizard_hat';
 
 export type VisorId =
   | 'standard'
   | 'eyepatch'
   | 'gold_shades'
   | 'night_goggles'
-  | 'monocle';
+  | 'monocle'
+  | 'cyber_visor'
+  | 'captain_shades'
+  | 'diver_mask'
+  | 'masquerade';
+
+export type PetId =
+  | 'none'
+  | 'ship_cat'
+  | 'parrot'
+  | 'brass_drone'
+  | 'sea_pup'
+  | 'mini_kraken';
 
 export type RoleId =
   | 'captain'
@@ -116,6 +132,7 @@ export interface PlayerState {
   colorName: string;
   hatId?: HatId;
   visorId?: VisorId;
+  petId?: PetId;
   isBot: boolean;
   isLocal: boolean;
   role: RoleId;
@@ -133,6 +150,7 @@ export interface PlayerState {
   killCooldown: number;
   abilityCooldown: number;
   tasksCompleted: number;
+  assignedTaskIds?: string[];
   seatIndex: number;
 }
 
@@ -196,6 +214,7 @@ export interface LobbyPlayer {
   color: string;
   hatId?: HatId;
   visorId?: VisorId;
+  petId?: PetId;
   isHost: boolean;
   ready: boolean;
   micEnabled?: boolean;
@@ -218,6 +237,7 @@ export interface MeetingState {
 
 export interface MatchXpReward {
   totalEarned: number;
+  coinsEarned?: number;
   oldXp: number;
   newXp: number;
   oldLevel: number;

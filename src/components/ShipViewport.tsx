@@ -4,18 +4,22 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   DeadBody,
   GameSettings,
+  LobbyPlayer,
   MapId,
+  PetId,
   PlayerState,
   SabotageState,
   ShipTask,
 } from '../types/game';
 import { createShipTextures } from '../engine/textures';
 import { buildShipWorld, type ShipWorldHandles } from '../engine/shipBuilder';
+import { buildLobbyRoomWorld } from '../engine/lobbyRoomBuilder';
 import {
   createCharacterModel,
   createDeadBodyMesh,
   createFuelCanGroup,
   createKnifeGroup,
+  createPetModel,
   type CharacterRig,
 } from '../engine/characterBuilder';
 import {
@@ -25,7 +29,7 @@ import {
 } from '../engine/shipLayout';
 import { soundEngine } from '../engine/audio';
 
-export type ViewportMode = 'menu_preview' | 'intro_cinematic' | 'playing' | 'frozen';
+export type ViewportMode = 'menu_preview' | 'lobby_room' | 'intro_cinematic' | 'playing' | 'frozen';
 
 export interface NearbyPrompt {
   kind: 'task' | 'bell' | 'body' | 'kill' | 'vent' | 'fix';
@@ -50,10 +54,15 @@ export interface ShipViewportProps {
   onStepGameplay?: (dt: number) => void;
   onNearbyChange?: (prompt: NearbyPrompt | null, roomNameEn: string, roomNameUr: string) => void;
   onActionKey?: (key: 'E' | 'F' | 'R' | 'Q' | 'V' | 'Tab') => void;
+  onPauseToggle?: () => void;
+  onOpenLobbyWardrobe?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
   triggerKnifeSwingRef?: React.MutableRefObject<(() => void) | null>;
   mobileMoveRef?: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
   activeTaskType?: ShipTask['type'] | null;
+  lobbyPlayersRef?: React.MutableRefObject<LobbyPlayer[]>;
+  lobbyRemotePosRef?: React.MutableRefObject<Map<string, { x: number; z: number; yaw: number; speed: number }>>;
+  onLobbyLocalMove?: (x: number, z: number, yaw: number, speed: number) => void;
 }
 
 export const ShipViewport: React.FC<ShipViewportProps> = ({
@@ -72,10 +81,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   onStepGameplay,
   onNearbyChange,
   onActionKey,
+  onPauseToggle,
+  onOpenLobbyWardrobe,
   onPointerLockChange,
   triggerKnifeSwingRef,
   mobileMoveRef,
   activeTaskType = null,
+  lobbyPlayersRef,
+  lobbyRemotePosRef,
+  onLobbyLocalMove,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -103,7 +117,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onStepGameplay,
     onNearbyChange,
     onActionKey,
+    onPauseToggle,
+    onOpenLobbyWardrobe,
     onPointerLockChange,
+    onLobbyLocalMove,
   });
   callbacksRef.current = {
     onIntroPhaseChange,
@@ -111,7 +128,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onStepGameplay,
     onNearbyChange,
     onActionKey,
+    onPauseToggle,
+    onOpenLobbyWardrobe,
     onPointerLockChange,
+    onLobbyLocalMove,
   };
 
   const knifeSwingTimeRef = useRef(0);
@@ -227,6 +247,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       mapIdRef.current,
       isMobileGpu,
     );
+
+    const lobbyRoomWorld = buildLobbyRoomWorld();
+    lobbyRoomWorld.group.visible = false;
+    scene.add(lobbyRoomWorld.group);
 
     // First-Person ViewModel (Officer Sleeves + Gloved Hands + Knife / Fuel Can / Wrench)
     const viewModel = new THREE.Group();
@@ -347,13 +371,21 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     camera.add(viewModel);
 
     const charRigs = new Map<string, CharacterRig>();
+    const petMeshes = new Map<string, { group: THREE.Group; petId: PetId }>();
     const bodyMeshes = new Map<string, THREE.Group>();
+    const lobbyRigs = new Map<string, { rig: CharacterRig; pet: THREE.Group | null; lookKey: string }>();
+    const lobbyLocalPos = { x: 0, z: 2.8, yaw: 0, pitch: -0.05 };
+    let lobbyNetSendAcc = 0;
 
     rebuildMapWorldRef.current = (nextMapId: MapId) => {
       for (const rig of charRigs.values()) {
         shipWorld.shipGroup.remove(rig.group);
       }
       charRigs.clear();
+      for (const pm of petMeshes.values()) {
+        shipWorld.shipGroup.remove(pm.group);
+      }
+      petMeshes.clear();
       for (const bm of bodyMeshes.values()) {
         shipWorld.shipGroup.remove(bm);
       }
@@ -399,6 +431,27 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         return;
       }
 
+      if (e.code === 'Escape') {
+        if (modeRef.current === 'playing' || modeRef.current === 'frozen') {
+          e.preventDefault();
+          callbacksRef.current.onPauseToggle?.();
+        }
+        return;
+      }
+
+      if (modeRef.current === 'lobby_room') {
+        if (e.code === 'KeyE') {
+          const distWard = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.wardrobeStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.wardrobeStation.z,
+          );
+          if (distWard < 3.0) {
+            callbacksRef.current.onOpenLobbyWardrobe?.();
+          }
+        }
+        return;
+      }
+
       if (modeRef.current !== 'playing') return;
       if (e.code === 'KeyE') callbacksRef.current.onActionKey?.('E');
       else if (e.code === 'KeyF') callbacksRef.current.onActionKey?.('F');
@@ -416,12 +469,12 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     };
 
     const onMouseDown = (e: MouseEvent) => {
-      if (modeRef.current !== 'playing') return;
+      if (modeRef.current !== 'playing' && modeRef.current !== 'lobby_room') return;
       if (e.target !== canvas) return;
       isDragging = true;
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
-      if (!isPointerLocked && canvas.requestPointerLock) {
+      if (modeRef.current === 'playing' && !isPointerLocked && canvas.requestPointerLock) {
         try {
           canvas.requestPointerLock();
         } catch {
@@ -435,6 +488,17 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     };
 
     const onMouseMove = (e: MouseEvent) => {
+      if (modeRef.current === 'lobby_room') {
+        if (!isDragging) return;
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        const sens = 0.004 * settingsRef.current.mouseSensitivity;
+        lobbyLocalPos.yaw -= dx * sens;
+        lobbyLocalPos.pitch = THREE.MathUtils.clamp(lobbyLocalPos.pitch - dy * sens, -0.7, 0.7);
+        return;
+      }
       if (modeRef.current !== 'playing') return;
       const local = playersRef.current.find((p) => p.id === localIdRef.current);
       if (!local) return;
@@ -475,7 +539,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     let lastTouchY = 0;
 
     const onTouchStart = (e: TouchEvent) => {
-      if (modeRef.current !== 'playing') return;
+      if (modeRef.current !== 'playing' && modeRef.current !== 'lobby_room') return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (lookTouchId === null && t.target === canvas) {
@@ -487,9 +551,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (modeRef.current !== 'playing' || lookTouchId === null) return;
-      const local = playersRef.current.find((p) => p.id === localIdRef.current);
-      if (!local) return;
+      if ((modeRef.current !== 'playing' && modeRef.current !== 'lobby_room') || lookTouchId === null) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === lookTouchId) {
@@ -498,8 +560,16 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           lastTouchX = t.clientX;
           lastTouchY = t.clientY;
           const sens = 0.004 * settingsRef.current.mouseSensitivity;
-          local.yaw -= dx * sens;
-          local.pitch = THREE.MathUtils.clamp(local.pitch - dy * sens, -1.25, 1.25);
+          if (modeRef.current === 'lobby_room') {
+            lobbyLocalPos.yaw -= dx * sens;
+            lobbyLocalPos.pitch = THREE.MathUtils.clamp(lobbyLocalPos.pitch - dy * sens, -0.7, 0.7);
+          } else {
+            const local = playersRef.current.find((p) => p.id === localIdRef.current);
+            if (local) {
+              local.yaw -= dx * sens;
+              local.pitch = THREE.MathUtils.clamp(local.pitch - dy * sens, -1.25, 1.25);
+            }
+          }
         }
       }
     };
@@ -566,6 +636,12 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           charRigs.delete(id);
         }
       }
+      for (const [id, pm] of petMeshes.entries()) {
+        if (!activeIds.has(id)) {
+          shipWorld.shipGroup.remove(pm.group);
+          petMeshes.delete(id);
+        }
+      }
 
       for (const p of players) {
         let rig = charRigs.get(p.id);
@@ -576,6 +652,20 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           });
           shipWorld.shipGroup.add(rig.group);
           charRigs.set(p.id, rig);
+        }
+
+        const wantPet: PetId = p.petId || 'none';
+        const existingPet = petMeshes.get(p.id);
+        if (existingPet && existingPet.petId !== wantPet) {
+          shipWorld.shipGroup.remove(existingPet.group);
+          petMeshes.delete(p.id);
+        }
+        if (wantPet !== 'none' && !petMeshes.has(p.id)) {
+          const petObj = createPetModel(wantPet);
+          if (petObj) {
+            shipWorld.shipGroup.add(petObj);
+            petMeshes.set(p.id, { group: petObj, petId: wantPet });
+          }
         }
 
         if (p.disguisedAsId) {
@@ -595,6 +685,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           rig.setSitting(true);
           rig.setKnifeVisible(p.seatIndex === killerSeatRef.current);
           rig.nameSprite.visible = false;
+          const pm = petMeshes.get(p.id);
+          if (pm) pm.group.visible = false;
         } else {
           rig.setSitting(false);
           rig.nameSprite.visible = p.id !== localIdRef.current && p.alive;
@@ -604,6 +696,18 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           rig.group.rotation.y = p.yaw;
           rig.setKnifeVisible(false);
           rig.animateWalk(p.speed, elapsed);
+
+          const pm = petMeshes.get(p.id);
+          if (pm) {
+            pm.group.visible = p.alive && !p.inVent && p.id !== localIdRef.current;
+            const sideX = Math.cos(p.yaw) * 0.72;
+            const sideZ = -Math.sin(p.yaw) * 0.72;
+            const flying = pm.petId === 'parrot' || pm.petId === 'brass_drone' || pm.petId === 'mini_kraken';
+            pm.group.position.x = THREE.MathUtils.lerp(pm.group.position.x, p.x + sideX, 0.16);
+            pm.group.position.z = THREE.MathUtils.lerp(pm.group.position.z, p.z + sideZ, 0.16);
+            pm.group.position.y = flying ? 0.92 + Math.sin(elapsed * 3.1) * 0.08 : Math.abs(Math.sin(elapsed * 4.0)) * (p.speed > 0.2 ? 0.09 : 0.02);
+            pm.group.rotation.y = p.yaw;
+          }
         }
       }
 
@@ -623,10 +727,17 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         }
       }
 
+      const localForTasks = players.find((p) => p.id === localIdRef.current);
+      const assignedSet =
+        localForTasks?.assignedTaskIds && localForTasks.assignedTaskIds.length > 0
+          ? new Set(localForTasks.assignedTaskIds)
+          : null;
       const sonarOn = elapsed < sonarRef.current;
       tasksRef.current.forEach((t) => {
         const beacon = shipWorld.taskBeacons.get(t.id);
         if (!beacon) return;
+        const isAssigned = !assignedSet || assignedSet.has(t.id);
+        beacon.visible = isAssigned || localForTasks?.team === 'imposter';
         const mat = beacon.material as THREE.MeshStandardMaterial;
         if (t.completed) {
           mat.color.setHex(0x10b981);
@@ -673,14 +784,164 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       }
       renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.shadows;
 
-      const sab = sabotageRef.current;
-      shipWorld.update(
-        elapsed,
-        sab.active === 'lights',
-        sab.active === 'engine' || sab.active === 'hull',
-      );
+      const inLobby = currentMode === 'lobby_room';
+      lobbyRoomWorld.group.visible = inLobby;
+      shipWorld.shipGroup.visible = !inLobby;
+      hemiLight.visible = !inLobby;
+      moonKey.visible = !inLobby;
 
-      syncEntities(elapsed);
+      if (inLobby) {
+        viewModel.visible = false;
+        knifeSpot.intensity = 0;
+        lobbyRoomWorld.update(elapsed);
+
+        const joy = mobileMoveRef?.current || { x: 0, y: 0, sprint: false };
+        const rawFwd =
+          (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
+          (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) +
+          joy.y;
+        const rawStrafe =
+          (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
+          (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) +
+          joy.x;
+        const fwd = THREE.MathUtils.clamp(rawFwd, -1, 1);
+        const str = THREE.MathUtils.clamp(rawStrafe, -1, 1);
+        const moveMag = Math.min(1, Math.hypot(fwd, str));
+        let curSpeed = 0;
+        if (moveMag > 0.05) {
+          const speed = 3.8 * moveMag;
+          const sinY = Math.sin(lobbyLocalPos.yaw);
+          const cosY = Math.cos(lobbyLocalPos.yaw);
+          const vx = (-sinY * fwd + cosY * str) * speed * dt;
+          const vz = (-cosY * fwd - sinY * str) * speed * dt;
+          const nextX = THREE.MathUtils.clamp(lobbyLocalPos.x + vx, -lobbyRoomWorld.roomHalfW, lobbyRoomWorld.roomHalfW);
+          const nextZ = THREE.MathUtils.clamp(lobbyLocalPos.z + vz, -lobbyRoomWorld.roomHalfD, lobbyRoomWorld.roomHalfD);
+          // Avoid walking straight through central round chart table
+          const dTable = Math.hypot(nextX - lobbyRoomWorld.tableCenter.x, nextZ - lobbyRoomWorld.tableCenter.z);
+          if (dTable > 1.85) {
+            lobbyLocalPos.x = nextX;
+            lobbyLocalPos.z = nextZ;
+          }
+          curSpeed = speed;
+        }
+
+        // Third-person cozy cabin orbit camera behind player so you see yourself & your pet!
+        const camBack = 2.85;
+        const camX = THREE.MathUtils.clamp(
+          lobbyLocalPos.x + Math.sin(lobbyLocalPos.yaw) * camBack,
+          -lobbyRoomWorld.roomHalfW - 0.1,
+          lobbyRoomWorld.roomHalfW + 0.1,
+        );
+        const camZ = THREE.MathUtils.clamp(
+          lobbyLocalPos.z + Math.cos(lobbyLocalPos.yaw) * camBack,
+          -lobbyRoomWorld.roomHalfD - 0.1,
+          lobbyRoomWorld.roomHalfD + 0.1,
+        );
+        camera.position.set(camX, 2.25 + lobbyLocalPos.pitch * -0.9, camZ);
+        camera.lookAt(lobbyLocalPos.x, 1.25, lobbyLocalPos.z);
+
+        lobbyNetSendAcc += dt;
+        if (lobbyNetSendAcc > 0.12) {
+          lobbyNetSendAcc = 0;
+          callbacksRef.current.onLobbyLocalMove?.(lobbyLocalPos.x, lobbyLocalPos.z, lobbyLocalPos.yaw, curSpeed);
+        }
+
+        // Render all joined lobby players & pets inside the decorated room
+        const lPlayers = lobbyPlayersRef?.current || [];
+        const lIds = new Set(lPlayers.map((lp) => lp.id));
+        for (const [id, entry] of lobbyRigs.entries()) {
+          if (!lIds.has(id)) {
+            lobbyRoomWorld.group.remove(entry.rig.group);
+            if (entry.pet) lobbyRoomWorld.group.remove(entry.pet);
+            lobbyRigs.delete(id);
+          }
+        }
+        lPlayers.forEach((lp, idx) => {
+          const petKey: PetId = lp.petId || 'none';
+          const lookKey = `${lp.name}|${lp.color}|${lp.hatId}|${lp.visorId}|${petKey}`;
+          let entry = lobbyRigs.get(lp.id);
+          if (!entry || entry.lookKey !== lookKey) {
+            if (entry) {
+              lobbyRoomWorld.group.remove(entry.rig.group);
+              if (entry.pet) lobbyRoomWorld.group.remove(entry.pet);
+            }
+            const rig = createCharacterModel(lp.name, lp.color, 'captain', {
+              hatId: lp.hatId,
+              visorId: lp.visorId,
+              showRoleGear: false,
+            });
+            lobbyRoomWorld.group.add(rig.group);
+            const pet = createPetModel(petKey);
+            if (pet) lobbyRoomWorld.group.add(pet);
+            entry = { rig, pet, lookKey };
+            lobbyRigs.set(lp.id, entry);
+          }
+
+          let tx = Math.cos((idx * Math.PI * 2) / Math.max(1, lPlayers.length)) * 2.9;
+          let tz = Math.sin((idx * Math.PI * 2) / Math.max(1, lPlayers.length)) * 2.6;
+          let tyaw = -idx * 0.8;
+          let tspeed = 0;
+
+          if (lp.id === localIdRef.current) {
+            tx = lobbyLocalPos.x;
+            tz = lobbyLocalPos.z;
+            tyaw = lobbyLocalPos.yaw + Math.PI;
+            tspeed = curSpeed;
+          } else {
+            const remote = lobbyRemotePosRef?.current?.get(lp.id);
+            if (remote) {
+              tx = THREE.MathUtils.clamp(remote.x, -lobbyRoomWorld.roomHalfW, lobbyRoomWorld.roomHalfW);
+              tz = THREE.MathUtils.clamp(remote.z, -lobbyRoomWorld.roomHalfD, lobbyRoomWorld.roomHalfD);
+              tyaw = remote.yaw + Math.PI;
+              tspeed = remote.speed;
+            }
+          }
+
+          entry.rig.group.position.x = THREE.MathUtils.lerp(entry.rig.group.position.x, tx, 0.28);
+          entry.rig.group.position.z = THREE.MathUtils.lerp(entry.rig.group.position.z, tz, 0.28);
+          entry.rig.group.rotation.y = tyaw;
+          entry.rig.nameSprite.visible = true;
+          entry.rig.animateWalk(tspeed, elapsed);
+
+          if (entry.pet) {
+            const flying = petKey === 'parrot' || petKey === 'brass_drone' || petKey === 'mini_kraken';
+            entry.pet.position.x = THREE.MathUtils.lerp(entry.pet.position.x, tx + 0.72, 0.16);
+            entry.pet.position.z = THREE.MathUtils.lerp(entry.pet.position.z, tz + 0.22, 0.16);
+            entry.pet.position.y = flying
+              ? 0.96 + Math.sin(elapsed * 3.1 + idx) * 0.08
+              : Math.abs(Math.sin(elapsed * 3.8 + idx)) * (tspeed > 0.2 ? 0.08 : 0.02);
+            entry.pet.rotation.y = tyaw;
+          }
+        });
+
+        if (elapsed - lastNearbyCheck > 0.15) {
+          lastNearbyCheck = elapsed;
+          const distWard = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.wardrobeStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.wardrobeStation.z,
+          );
+          callbacksRef.current.onNearbyChange?.(
+            distWard < 3.0
+              ? {
+                  kind: 'task',
+                  labelEn: '[E] Open Wardrobe (Skins & Pets)',
+                  labelUr: '[E] Wardrobe Kholein (Skins & Pets)',
+                  targetId: 'lobby_wardrobe',
+                }
+              : null,
+            "Captain's Cabin",
+            'Captain ka Kamra',
+          );
+        }
+      } else {
+        const sab = sabotageRef.current;
+        shipWorld.update(
+          elapsed,
+          sab.active === 'lights',
+          sab.active === 'engine' || sab.active === 'hull',
+        );
+        syncEntities(elapsed);
+      }
 
       if (currentMode === 'menu_preview') {
         viewModel.visible = false;
@@ -692,6 +953,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           -24 + Math.cos(angle) * 26,
         );
         camera.lookAt(0, 2.2, -8);
+      } else if (currentMode === 'lobby_room') {
+        // Handled above
       } else if (currentMode === 'intro_cinematic') {
         viewModel.visible = false;
         introElapsed += dt;
@@ -928,6 +1191,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               }
             }
 
+            const sab = sabotageRef.current;
             if (!prompt && local.alive && sab.active !== 'none') {
               const fix = sab.fixPoints.find(
                 (fp) => !fp.fixed && Math.hypot(fp.x - local.x, fp.z - local.z) < 2.8,
@@ -959,8 +1223,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             }
 
             if (!prompt && local.alive && local.team === 'crewmate') {
+              const myAssigned =
+                local.assignedTaskIds && local.assignedTaskIds.length > 0
+                  ? new Set(local.assignedTaskIds)
+                  : null;
               const task = tasksRef.current.find(
-                (t) => !t.completed && Math.hypot(t.x - local.x, t.z - local.z) < 2.5,
+                (t) =>
+                  !t.completed &&
+                  (!myAssigned || myAssigned.has(t.id)) &&
+                  Math.hypot(t.x - local.x, t.z - local.z) < 2.5,
               );
               if (task) {
                 prompt = {
@@ -1026,6 +1297,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         document.exitPointerLock?.();
       }
       timer.dispose();
+      lobbyRoomWorld.dispose();
       shipWorld.dispose();
       renderer.dispose();
       if (canvas.parentElement === container) {

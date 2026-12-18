@@ -1,8 +1,8 @@
 {
-  "version": "1.3.8",
-  "build": 138,
+  "version": "1.3.9",
+  "build": 139,
   "releasedAt": "2026-12-18",
-  "notesEn": "v1.3.8 Mobile APK & EXE Update: Host can now choose who becomes the Imposter or keep it Random in Multiplayer (LAN/Hotspot & Global Online), plus mobile screen fit, 3D FPS boost, and Hotspot auto-connect.",
-  "notesUr": "v1.3.8 Update (Mobile APK + EXE): Ab Multiplayer mein Host khud chun sakta hai ke kis ko Imposter banana hai ya Random rakhna hai, saath hi mobile fit, smooth FPS aur Hotspot auto-connect.",
+  "notesEn": "v1.3.9 Mega Update: Decorated 3D Waiting Lobby Room, Coins currency & 3D Companion Pets, expanded Wardrobe, Email & Password accounts, ESC Pause Menu & real Quit Game, per-player unique tasks, smarter Bot AI with eyewitness reporting & slower kills, zero voice-chat self-echo, and Hotspot/LAN multiplayer fixes.",
+  "notesUr": "v1.3.9 Mega Update: Saja hua 3D Waiting Lobby Room, Coins currency aur 3D Pets, naye kapde/hats/visors, Email/Password account (popup fix), ESC Pause Menu aur real Quit Game, har player ke alag tasks, samajhdar Bot AI (gawahi + slow kills), voice chat echo fix, aur Hotspot/LAN multiplayer fixes.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

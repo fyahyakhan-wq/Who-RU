@@ -6,6 +6,35 @@ export interface BotBrainState {
   prevWpId: string;
   pauseTimer: number;
   taskTimer: number;
+  witnessedKillerId?: string;
+  witnessedKillerName?: string;
+  witnessedVictimName?: string;
+  witnessedRoomName?: string;
+  witnessReportTimer?: number;
+}
+
+export function recordKillWitnesses(
+  killer: PlayerState,
+  victim: PlayerState,
+  players: PlayerState[],
+  brains: Map<string, BotBrainState>,
+  mapId: MapId = 'sovereign',
+): void {
+  const room = getRoomAt(victim.x, victim.z, mapId);
+  for (const p of players) {
+    if (!p.isBot || !p.alive || p.team !== 'crewmate' || p.id === killer.id || p.id === victim.id) continue;
+    const dist = Math.hypot(p.x - victim.x, p.z - victim.z);
+    if (dist <= 9.5) {
+      const brain = brains.get(p.id);
+      if (brain) {
+        brain.witnessedKillerId = killer.id;
+        brain.witnessedKillerName = killer.name;
+        brain.witnessedVictimName = victim.name;
+        brain.witnessedRoomName = room?.nameEn || 'the deck';
+        brain.witnessReportTimer = 1.1;
+      }
+    }
+  }
 }
 
 const CREW_ROLES: RoleId[] = ['captain', 'medic', 'engineer', 'navigator'];
@@ -160,15 +189,24 @@ export function stepBots(
     if (!brain) continue;
 
     if (bot.team === 'crewmate') {
-      const seenBody = bodies.find((b) => !b.reported && Math.hypot(b.x - bot.x, b.z - bot.z) < 4.5);
-      if (seenBody && Math.random() < 0.08) {
+      if (brain.witnessReportTimer !== undefined) {
+        brain.witnessReportTimer -= dt;
+        const bodyForWitness = bodies.find((b) => !b.reported);
+        if (brain.witnessReportTimer <= 0 && bodyForWitness) {
+          brain.witnessReportTimer = undefined;
+          events.push({ type: 'report', actorId: bot.id, bodyId: bodyForWitness.id });
+          return events;
+        }
+      }
+      const seenBody = bodies.find((b) => !b.reported && Math.hypot(b.x - bot.x, b.z - bot.z) < 5.0);
+      if (seenBody && Math.random() < 0.14) {
         events.push({ type: 'report', actorId: bot.id, bodyId: seenBody.id });
         return events;
       }
     }
 
     if (bot.team === 'imposter' && bot.killCooldown <= 0) {
-      const killRange = difficulty === 'ruthless' ? 2.5 : 2.1;
+      const killRange = difficulty === 'ruthless' ? 2.4 : 2.0;
       const victim = players.find(
         (p) =>
           p.alive &&
@@ -182,12 +220,13 @@ export function stepBots(
             w.alive &&
             w.id !== bot.id &&
             w.id !== victim.id &&
-            Math.hypot(w.x - victim.x, w.z - victim.z) < 7.5,
+            Math.hypot(w.x - victim.x, w.z - victim.z) < 8.5,
         );
-        const riskThreshold = difficulty === 'casual' ? 0.35 : difficulty === 'smart' ? 0.65 : 0.9;
-        if (witnesses.length === 0 || Math.random() > riskThreshold) {
+        const riskThreshold = difficulty === 'casual' ? 0.18 : difficulty === 'smart' ? 0.45 : 0.72;
+        if (witnesses.length === 0 || Math.random() < riskThreshold) {
           events.push({ type: 'kill', actorId: bot.id, targetId: victim.id });
-          bot.killCooldown = bot.role === 'assassin' ? 14 : 20;
+          const baseCd = bot.role === 'assassin' ? 28 : 36;
+          bot.killCooldown = difficulty === 'casual' ? baseCd + 10 : difficulty === 'smart' ? baseCd + 4 : baseCd;
           return events;
         }
       }
@@ -242,6 +281,7 @@ export function generateBotMeetingChat(
   bodies: DeadBody[],
   lang: 'en' | 'ur',
   mapId: MapId = 'sovereign',
+  brain?: BotBrainState,
 ): string {
   const room = getRoomAt(bot.x, bot.z, mapId);
   const roomName = lang === 'ur' ? room?.nameUr || 'Saloon' : room?.nameEn || 'Saloon';
@@ -249,6 +289,17 @@ export function generateBotMeetingChat(
 
   const others = players.filter((p) => p.id !== bot.id && p.alive);
   const randomSuspect = others[Math.floor(Math.random() * others.length)];
+
+  if (bot.team === 'crewmate' && brain?.witnessedKillerId) {
+    const killerStillAlive = players.find((p) => p.id === brain.witnessedKillerId && p.alive);
+    const killerName = killerStillAlive?.name || brain.witnessedKillerName || 'that player';
+    const victimName = brain.witnessedVictimName || 'a crewmate';
+    const where = brain.witnessedRoomName || roomName;
+    if (lang === 'ur') {
+      return `Maine APNI AANKHON se ${killerName} ko ${victimName} ko ${where} mein maarte dekha! Sab ${killerName} ko vote karein!`;
+    }
+    return `I WITNESSED ${killerName} kill ${victimName} right in ${where}! Vote ${killerName} out!`;
+  }
 
   if (bot.team === 'imposter') {
     if (lang === 'ur') {
