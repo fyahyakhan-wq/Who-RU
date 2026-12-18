@@ -37,85 +37,140 @@ export function buildShipWorld(
   const animatedSpinners: THREE.Object3D[] = [];
   const pistons: THREE.Mesh[] = [];
   const flywheels: THREE.Mesh[] = [];
+  const chandeliers: THREE.Group[] = [];
+  const smokePuffs: Array<{ mesh: THREE.Mesh; seed: number }> = [];
+  const sprayDrops: Array<{ mesh: THREE.Mesh; seed: number; side: number }> = [];
 
-  // Shared PBR Materials
+  // Shared Photorealistic PBR Materials with Bump Relief Maps
   const teakMat = new THREE.MeshStandardMaterial({
     map: textures.teakWood,
-    color: mapId === 'galleon' ? 0x6c4c34 : 0xffffff,
-    roughness: 0.65,
-    metalness: 0.05,
+    bumpMap: textures.teakBump,
+    bumpScale: 0.045,
+    color: mapId === 'galleon' ? 0x705037 : 0xffffff,
+    roughness: 0.48,
+    metalness: 0.06,
   });
   const mahoganyMat = new THREE.MeshStandardMaterial({
     map: textures.mahogany,
+    bumpMap: textures.mahoganyBump,
+    bumpScale: 0.025,
     color: mapId === 'galleon' ? 0x5d3320 : 0xffffff,
-    roughness: 0.32,
-    metalness: 0.12,
+    roughness: 0.28,
+    metalness: 0.14,
   });
   const steelMat = new THREE.MeshStandardMaterial({
     map: textures.steelHull,
+    bumpMap: textures.steelBump,
+    bumpScale: 0.035,
     color: mapId === 'submersible' ? 0x2b4257 : 0xffffff,
-    roughness: mapId === 'submersible' ? 0.35 : 0.45,
-    metalness: 0.62,
+    roughness: mapId === 'submersible' ? 0.34 : 0.42,
+    metalness: 0.65,
   });
   const darkIronMat = new THREE.MeshStandardMaterial({
     color: mapId === 'submersible' ? 0x0f1f2e : 0x1a222d,
-    roughness: 0.48,
-    metalness: 0.78,
+    roughness: 0.45,
+    metalness: 0.8,
   });
   const brassMat = new THREE.MeshStandardMaterial({
     color: mapId === 'submersible' ? 0x38bdf8 : 0xd4a353,
-    roughness: 0.22,
-    metalness: 0.9,
+    roughness: 0.2,
+    metalness: 0.92,
   });
   const copperMat = new THREE.MeshStandardMaterial({
     color: mapId === 'submersible' ? 0x0ea5e9 : 0xb86b3a,
-    roughness: 0.28,
-    metalness: 0.85,
+    roughness: 0.26,
+    metalness: 0.86,
   });
   const velvetMat = new THREE.MeshStandardMaterial({
     color: mapId === 'submersible' ? 0x0f3b57 : 0x7f1d1d,
-    roughness: 0.85,
-    metalness: 0.05,
+    roughness: 0.86,
+    metalness: 0.04,
   });
   const creamWallMat = new THREE.MeshStandardMaterial({
     color: mapId === 'submersible' ? 0xcbe7f5 : 0xd9cdb8,
-    roughness: 0.72,
+    roughness: 0.68,
     metalness: 0.06,
+  });
+  const ropeMat = new THREE.MeshStandardMaterial({
+    color: 0xc29b61,
+    roughness: 0.92,
+    metalness: 0.02,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0xbae6fd,
-    roughness: 0.08,
-    metalness: 0.1,
+    roughness: 0.06,
+    metalness: 0.12,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.34,
+    clearcoat: 1.0,
   });
   const warmGlowMat = new THREE.MeshBasicMaterial({
     color: mapId === 'submersible' ? 0x67e8f9 : 0xffd27d,
   });
 
   // ============================================================================
-  // 1. OCEAN WATER, FOAM WAKE & SUNLIGHT SKY
+  // 1. ATMOSPHERIC SKY DOME, DYNAMIC OCEAN SHADER & MOONLIGHT SHIMMER
   // ============================================================================
+  const zenithCol = new THREE.Color(
+    mapId === 'submersible' ? 0x02172b : mapId === 'galleon' ? 0x0b1226 : 0x071329,
+  );
+  const horizonCol = new THREE.Color(mapDef.fogColor);
+  const skyGeo = new THREE.SphereGeometry(280, 32, 20);
+  const skyPosAttr = skyGeo.attributes.position;
+  const skyColors = new Float32Array(skyPosAttr.count * 3);
+  const _tmpCol = new THREE.Color();
+  for (let i = 0; i < skyPosAttr.count; i++) {
+    const y = skyPosAttr.getY(i);
+    const t = THREE.MathUtils.clamp((y + 15) / 145, 0, 1);
+    _tmpCol.copy(horizonCol).lerp(zenithCol, Math.pow(t, 0.72));
+    skyColors[i * 3] = _tmpCol.r;
+    skyColors[i * 3 + 1] = _tmpCol.g;
+    skyColors[i * 3 + 2] = _tmpCol.b;
+  }
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(skyColors, 3));
+  const skyDome = new THREE.Mesh(
+    skyGeo,
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false }),
+  );
+  worldRoot.add(skyDome);
+
   const oceanUniforms = { uTime: { value: 0 } };
-  const oceanGeo = new THREE.PlaneGeometry(560, 560, 96, 96);
+  const oceanGeo = new THREE.PlaneGeometry(560, 560, 120, 120);
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanMat = new THREE.MeshStandardMaterial({
+  const oceanMat = new THREE.MeshPhysicalMaterial({
     color: mapDef.oceanColor,
-    roughness: mapId === 'submersible' ? 0.35 : 0.14,
-    metalness: mapId === 'submersible' ? 0.35 : 0.52,
-    emissive: mapId === 'submersible' ? 0x06304d : 0x084666,
-    emissiveIntensity: 0.38,
+    bumpMap: textures.waterBump,
+    bumpScale: 0.42,
+    roughness: mapId === 'submersible' ? 0.3 : 0.1,
+    metalness: mapId === 'submersible' ? 0.38 : 0.56,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+    emissive: mapId === 'submersible' ? 0x052c47 : 0x073b58,
+    emissiveIntensity: 0.34,
   });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
-    shader.vertexShader = `uniform float uTime;\n` + shader.vertexShader;
+    shader.vertexShader =
+      `uniform float uTime;\nvarying float vWaveCrest;\n` + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-       float wave1 = sin(position.x * 0.11 + uTime * 1.6) * 0.52;
-       float wave2 = cos(position.z * 0.09 + uTime * 1.2) * 0.46;
-       float wave3 = sin((position.x + position.z) * 0.19 - uTime * 2.3) * 0.24;
-       transformed.y += wave1 + wave2 + wave3;
+       float wave1 = sin(position.x * 0.11 + uTime * 1.65) * 0.56;
+       float wave2 = cos(position.z * 0.095 + uTime * 1.25) * 0.48;
+       float wave3 = sin((position.x + position.z) * 0.21 - uTime * 2.4) * 0.26;
+       float wave4 = cos((position.x - position.z * 0.7) * 0.31 + uTime * 2.9) * 0.14;
+       float totalH = wave1 + wave2 + wave3 + wave4;
+       transformed.y += totalH;
+       vWaveCrest = smoothstep(0.55, 1.32, totalH);
+      `,
+    );
+    shader.fragmentShader =
+      `varying float vWaveCrest;\n` + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `
+       gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.76, 0.90, 0.98), vWaveCrest * 0.22);
+       #include <dithering_fragment>
       `,
     );
   };
@@ -124,36 +179,39 @@ export function buildShipWorld(
   oceanMesh.receiveShadow = true;
   worldRoot.add(oceanMesh);
 
-  // Sparkling sun-reflection path & hull sea-foam wake around the ship
+  // Sparkling sun/moon reflection wake & hull sea-foam along both sides
   const wakeMat = new THREE.MeshBasicMaterial({
     color: mapId === 'submersible' ? 0x7dd3fc : 0xe0f2fe,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.44,
     side: THREE.DoubleSide,
   });
-  const portWake = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 86), wakeMat);
+  const portWake = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 88), wakeMat);
   portWake.rotation.x = -Math.PI / 2;
   portWake.position.set(-28.5, -0.82, -2);
   worldRoot.add(portWake);
 
-  const stbdWake = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 86), wakeMat);
+  const stbdWake = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 88), wakeMat);
   stbdWake.rotation.x = -Math.PI / 2;
   stbdWake.position.set(28.5, -0.82, -2);
   worldRoot.add(stbdWake);
 
-  const bowWake = new THREE.Mesh(new THREE.RingGeometry(15, 18.5, 24, 1, Math.PI * 0.15, Math.PI * 0.7), wakeMat);
+  const bowWake = new THREE.Mesh(
+    new THREE.RingGeometry(15, 19.2, 28, 1, Math.PI * 0.15, Math.PI * 0.7),
+    wakeMat,
+  );
   bowWake.rotation.x = -Math.PI / 2;
-  bowWake.position.set(0, -0.8, -46);
+  bowWake.position.set(0, -0.78, -46);
   worldRoot.add(bowWake);
 
-  // Atmospheric sea haze particles / deep-sea bioluminescent plankton
+  // Starfield / deep-sea bioluminescence
   const starGeo = new THREE.BufferGeometry();
-  const starCount = 450;
+  const starCount = 520;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
     const theta = Math.random() * Math.PI * 2;
-    const phi = Math.random() * Math.PI * 0.44;
-    const r = mapId === 'submersible' ? 85 : 185;
+    const phi = Math.random() * Math.PI * 0.45;
+    const r = mapId === 'submersible' ? 85 : 210;
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = r * Math.cos(phi) + 8;
     starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -163,42 +221,60 @@ export function buildShipWorld(
     new THREE.Points(
       starGeo,
       new THREE.PointsMaterial({
-        color: mapId === 'submersible' ? 0x38bdf8 : 0xfef3c7,
-        size: mapId === 'submersible' ? 1.15 : 0.7,
+        color: mapId === 'submersible' ? 0x38bdf8 : 0xfef9e7,
+        size: mapId === 'submersible' ? 1.15 : 0.78,
         sizeAttenuation: true,
         transparent: true,
-        opacity: mapId === 'submersible' ? 0.85 : 0.45,
+        opacity: mapId === 'submersible' ? 0.85 : 0.62,
       }),
     ),
   );
 
-  // Radiant 3D Sun + Halo Corona + Golden Sunbeams
+  // Sea-Spray Ocean Mist Particles sweeping past the ship's bow
+  const sprayMat = new THREE.MeshBasicMaterial({
+    color: mapId === 'submersible' ? 0x7dd3fc : 0xe0f2fe,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const sprayGeo = new THREE.SphereGeometry(0.14, 6, 6);
+  for (let i = 0; i < 18; i++) {
+    const drop = new THREE.Mesh(sprayGeo, sprayMat);
+    const side = i % 2 === 0 ? -1 : 1;
+    drop.position.set(side * (23 + Math.random() * 4), 0.5, -42 + i * 3);
+    worldRoot.add(drop);
+    sprayDrops.push({ mesh: drop, seed: i * 0.61, side });
+  }
+
+  // Radiant Sun / Harvest Moon + Corona + Shimmering Light
   const sunPos = new THREE.Vector3(-56, 48, -135);
-  const sunColor = mapId === 'submersible' ? 0x7dd3fc : mapId === 'galleon' ? 0xffb74d : 0xfff3b0;
+  const sunColor =
+    mapId === 'submersible' ? 0x7dd3fc : mapId === 'galleon' ? 0xffb74d : 0xfff6d1;
   const sunSphere = new THREE.Mesh(
     new THREE.SphereGeometry(mapId === 'submersible' ? 7.5 : 12, 28, 28),
-    new THREE.MeshBasicMaterial({ color: sunColor }),
+    new THREE.MeshBasicMaterial({ color: sunColor, fog: false }),
   );
   sunSphere.position.copy(sunPos);
   worldRoot.add(sunSphere);
 
   const sunHalo = new THREE.Mesh(
-    new THREE.SphereGeometry(mapId === 'submersible' ? 13 : 20, 24, 24),
+    new THREE.SphereGeometry(mapId === 'submersible' ? 13 : 22, 24, 24),
     new THREE.MeshBasicMaterial({
       color: mapId === 'submersible' ? 0x38bdf8 : 0xfbbf24,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.25,
+      fog: false,
     }),
   );
   sunHalo.position.copy(sunPos);
   worldRoot.add(sunHalo);
 
   const sunCorona = new THREE.Mesh(
-    new THREE.SphereGeometry(mapId === 'submersible' ? 19 : 30, 24, 24),
+    new THREE.SphereGeometry(mapId === 'submersible' ? 19 : 34, 24, 24),
     new THREE.MeshBasicMaterial({
       color: mapId === 'submersible' ? 0x0ea5e9 : 0xf59e0b,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.1,
+      fog: false,
     }),
   );
   sunCorona.position.copy(sunPos);
@@ -206,13 +282,13 @@ export function buildShipWorld(
 
   const sunDirectLight = new THREE.DirectionalLight(
     mapId === 'submersible' ? 0x7dd3fc : 0xffe6b0,
-    mapId === 'submersible' ? 1.15 : 1.75,
+    mapId === 'submersible' ? 1.15 : 1.78,
   );
   sunDirectLight.position.set(-42, 48, -95);
   worldRoot.add(sunDirectLight);
 
   // ============================================================================
-  // 2. VESSEL DECK & HULL PER MAP
+  // 2. VESSEL DECK, HULL, LIFEBOATS, BOLLARDS & ANCHOR WINCH
   // ============================================================================
   const deckFloorMat = mapId === 'submersible' ? steelMat : teakMat;
   const deckWidth = mapId === 'submersible' ? 38 : mapId === 'galleon' ? 48 : 51;
@@ -224,11 +300,21 @@ export function buildShipWorld(
   shipGroup.add(mainDeck);
 
   const hullSkirt = new THREE.Mesh(
-    new THREE.BoxGeometry(deckWidth + 1.4, 3.4, deckLen + 1),
+    new THREE.BoxGeometry(deckWidth + 1.6, 3.6, deckLen + 1.2),
     mapId === 'galleon' ? mahoganyMat : darkIronMat,
   );
-  hullSkirt.position.set(0, -2.0, -3);
+  hullSkirt.position.set(0, -2.05, -3);
   shipGroup.add(hullSkirt);
+
+  // Brass/Gold Plimsoll Waterline Hull Band
+  if (mapId !== 'submersible') {
+    const waterlineTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(deckWidth + 1.75, 0.24, deckLen + 1.3),
+      brassMat,
+    );
+    waterlineTrim.position.set(0, -0.5, -3);
+    shipGroup.add(waterlineTrim);
+  }
 
   // Pointed Bow Hull
   const halfW = deckWidth / 2;
@@ -254,7 +340,7 @@ export function buildShipWorld(
   bowDeck.receiveShadow = true;
   shipGroup.add(bowDeck);
 
-  // Outer railings / masts / submarine conning tower
+  // Outer railings, Lifeboats on Davits, Mooring Bollards, Coiled Ropes & Anchor Winch
   if (mapId === 'sovereign' || mapId === 'galleon') {
     const rxBound = mapId === 'galleon' ? 23.8 : 25.2;
     const zBow = mapId === 'galleon' ? -40.0 : -41.5;
@@ -274,6 +360,9 @@ export function buildShipWorld(
       const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, len), brassMat);
       midBar.position.y = 0.58;
       railGroup.add(midBar);
+      const lowBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len), brassMat);
+      lowBar.position.y = 0.28;
+      railGroup.add(lowBar);
       const posts = Math.max(2, Math.floor(len / 3));
       for (let i = 0; i <= posts; i++) {
         const pz = -len / 2 + (i / posts) * len;
@@ -287,6 +376,62 @@ export function buildShipWorld(
     addRailingSegment(-rxBound, zStern, -rxBound, zBow);
     addRailingSegment(rxBound, zStern, rxBound, zBow);
     addRailingSegment(-rxBound, zBow, rxBound, zBow);
+
+    // Mooring Bollards & Coiled Ropes neatly along deck edges
+    [-22, 16].forEach((bz) => {
+      [-1, 1].forEach((side) => {
+        const bollard = new THREE.Group();
+        bollard.position.set(side * (rxBound - 0.8), 0, bz);
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 1.5), darkIronMat);
+        plate.position.y = 0.04;
+        bollard.add(plate);
+        [-0.36, 0.36].forEach((pz) => {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.52, 12), brassMat);
+          post.position.set(0, 0.3, pz);
+          bollard.add(post);
+        });
+        const ropeCoil = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.075, 8, 18), ropeMat);
+        ropeCoil.rotation.x = Math.PI / 2;
+        ropeCoil.position.set(side * -0.55, 0.08, 0.35);
+        bollard.add(ropeCoil);
+        shipGroup.add(bollard);
+      });
+    });
+
+    // Hanging Lifeboats on Curved Davits (mounted outside railings)
+    const boatMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+    [-12, 12].forEach((lz) => {
+      [-1, 1].forEach((side) => {
+        const davit = new THREE.Group();
+        davit.position.set(side * (rxBound + 0.15), 0.2, lz);
+        [-1.9, 1.9].forEach((dz) => {
+          const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.2, 10), darkIronMat);
+          arm.position.set(side * 0.45, 1.5, dz);
+          arm.rotation.z = side * -0.35;
+          davit.add(arm);
+        });
+        const hull = new THREE.Mesh(new THREE.CapsuleGeometry(0.65, 3.2, 8, 14), boatMat);
+        hull.rotation.x = Math.PI / 2;
+        hull.scale.set(1.0, 0.72, 1.0);
+        hull.position.set(side * 1.1, 2.2, 0);
+        davit.add(hull);
+        const keelTrim = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.12, 3.6), mahoganyMat);
+        keelTrim.position.set(side * 1.1, 2.42, 0);
+        davit.add(keelTrim);
+        shipGroup.add(davit);
+      });
+    });
+
+    // Forecastle Anchor Windlass Capstan + Chains near bow tip
+    const windlass = new THREE.Group();
+    windlass.position.set(0, 0, zBow + 1.4);
+    const capstanDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 0.75, 16), darkIronMat);
+    capstanDrum.position.y = 0.38;
+    windlass.add(capstanDrum);
+    const capstanTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.48, 0.14, 16), brassMat);
+    capstanTop.position.y = 0.8;
+    windlass.add(capstanTop);
+    shipGroup.add(windlass);
   }
 
   if (mapId === 'sovereign') {
@@ -299,9 +444,26 @@ export function buildShipWorld(
     stackBand.position.y = 6.2;
     funnel.add(stackBand);
     shipGroup.add(funnel);
+
+    // Rising Steam & Funnel Smoke Plume into the night sky
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: 0x94a3b8,
+      transparent: true,
+      opacity: 0.24,
+    });
+    const puffGeo = new THREE.SphereGeometry(1.1, 10, 10);
+    for (let s = 0; s < 14; s++) {
+      const puff = new THREE.Mesh(puffGeo, smokeMat);
+      puff.position.set(0, 12.8 + s * 1.1, 29 + s * 0.6);
+      worldRoot.add(puff);
+      smokePuffs.push({ mesh: puff, seed: s / 14 });
+    }
   } else if (mapId === 'galleon') {
-    // 3 Towering Wooden Masts + Tattered Cream Sails
-    const sailMat = new THREE.MeshStandardMaterial({ color: 0xe7dcc8, roughness: 0.9, side: THREE.DoubleSide });
+    const sailMat = new THREE.MeshStandardMaterial({
+      color: 0xe7dcc8,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    });
     [-19.5, 0, 17].forEach((mz, idx) => {
       const mastH = idx === 1 ? 16 : 13;
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, mastH, 10), mahoganyMat);
@@ -318,7 +480,6 @@ export function buildShipWorld(
       shipGroup.add(sail);
     });
   } else if (mapId === 'submersible') {
-    // Pressurized Conning Tower & Glowing Reactor Core in Aft
     const reactor = new THREE.Group();
     reactor.position.set(0, 0, 28.2);
     const corePillar = new THREE.Mesh(
@@ -344,7 +505,7 @@ export function buildShipWorld(
   }
 
   // ============================================================================
-  // 3. ARCHITECTURAL WALL SEGMENTS (Synced directly with shipLayout.ts)
+  // 3. ARCHITECTURAL WALLS, BRASS PORTHOLES & FRAMED MARITIME ART
   // ============================================================================
   const WALL_H = 4.2;
   const addWall = (x1: number, z1: number, x2: number, z2: number, mat = steelMat, thickness = 0.45) => {
@@ -362,6 +523,12 @@ export function buildShipWorld(
     trim.position.set((x1 + x2) / 2, 0.11, (z1 + z2) / 2);
     trim.rotation.y = Math.atan2(dx, dz);
     shipGroup.add(trim);
+
+    // Crown cornice molding along top of walls
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(thickness + 0.12, 0.18, len), brassMat);
+    crown.position.set((x1 + x2) / 2, WALL_H - 0.09, (z1 + z2) / 2);
+    crown.rotation.y = Math.atan2(dx, dz);
+    shipGroup.add(crown);
   };
 
   mapDef.wallSegments.forEach((w) => {
@@ -369,6 +536,63 @@ export function buildShipWorld(
       w.style === 'mahogany' ? mahoganyMat : w.style === 'cream' ? creamWallMat : steelMat;
     addWall(w.x1, w.z1, w.x2, w.z2, mat, w.thickness ?? 0.45);
   });
+
+  // Glowing Brass Portholes along Outer Promenade & Saloon Side Walls
+  const portholeSeaMat = new THREE.MeshBasicMaterial({
+    color: mapId === 'submersible' ? 0x0891b2 : 0x1e4e79,
+  });
+  const addPorthole = (x: number, z: number, rotY: number) => {
+    const pGroup = new THREE.Group();
+    pGroup.position.set(x, 2.25, z);
+    pGroup.rotation.y = rotY;
+    const brassRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.09, 10, 24), brassMat);
+    pGroup.add(brassRing);
+    const pane = new THREE.Mesh(new THREE.CircleGeometry(0.56, 20), portholeSeaMat);
+    pane.material.side = THREE.DoubleSide;
+    pGroup.add(pane);
+    shipGroup.add(pGroup);
+  };
+
+  if (mapId === 'sovereign') {
+    [-7.5, 7.5].forEach((pz) => {
+      addPorthole(-10.45, pz, Math.PI / 2);
+      addPorthole(10.45, pz, Math.PI / 2);
+      addPorthole(-20.45, pz, Math.PI / 2);
+      addPorthole(20.45, pz, Math.PI / 2);
+    });
+  } else if (mapId === 'submersible') {
+    [-6.5, 6.5].forEach((pz) => {
+      addPorthole(-8.75, pz, Math.PI / 2);
+      addPorthole(8.75, pz, Math.PI / 2);
+    });
+  }
+
+  // Framed Maritime Paintings & Chart Displays on Saloon & Bridge Walls
+  const artMat = new THREE.MeshStandardMaterial({ map: textures.painting, roughness: 0.45 });
+  const chartMat = new THREE.MeshStandardMaterial({ map: textures.worldMap, roughness: 0.55 });
+  const radarMat = new THREE.MeshStandardMaterial({
+    map: textures.radarScreen,
+    emissive: 0x059669,
+    emissiveIntensity: 0.55,
+  });
+  const gaugeMat = new THREE.MeshStandardMaterial({ map: textures.brassGauge, roughness: 0.3 });
+
+  // Painting in Saloon & Chart in Comms
+  const saloonFrame = new THREE.Group();
+  saloonFrame.position.set(-7.0, 2.35, -11.9);
+  saloonFrame.add(new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.5, 0.08), brassMat));
+  const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.28), artMat);
+  canvasMesh.position.z = 0.05;
+  saloonFrame.add(canvasMesh);
+  shipGroup.add(saloonFrame);
+
+  const chartFrame = new THREE.Group();
+  chartFrame.position.set(7.0, 2.35, -11.9);
+  chartFrame.add(new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.5, 0.08), brassMat));
+  const chartMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.25), chartMat);
+  chartMesh.position.z = 0.05;
+  chartFrame.add(chartMesh);
+  shipGroup.add(chartFrame);
 
   // Bridge Front Glass Window (for sovereign) & Ceilings
   if (mapId === 'sovereign') {
@@ -393,7 +617,7 @@ export function buildShipWorld(
   shipGroup.add(aftRoof);
 
   // ============================================================================
-  // 4. GRAND BANQUET SALOON & EMERGENCY BELL
+  // 4. GRAND BANQUET SALOON, SWAYING CHANDELIERS & EMERGENCY BELL
   // ============================================================================
   const rugMat = new THREE.MeshStandardMaterial({
     map: textures.persianRug,
@@ -475,17 +699,47 @@ export function buildShipWorld(
   tableGroup.add(bellMesh);
   shipGroup.add(tableGroup);
 
+  // Swaying Ornate Brass Chandeliers over Banquet Table
+  [-3.8, 3.8].forEach((cz) => {
+    const chand = new THREE.Group();
+    chand.position.set(0, WALL_H, cz);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 8), brassMat);
+    chain.position.y = -0.36;
+    chand.add(chain);
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.045, 8, 24), brassMat);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = -0.74;
+    chand.add(hoop);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), warmGlowMat);
+      bulb.position.set(Math.cos(a) * 0.68, -0.63, Math.sin(a) * 0.68);
+      chand.add(bulb);
+    }
+    shipGroup.add(chand);
+    chandeliers.push(chand);
+  });
+
   // ============================================================================
-  // 5. MAP-SPECIFIC LANDMARKS (Engines / Cannons / Helm / Crates / Medbay)
+  // 5. BRIDGE CONSOLE, ENGINES / CANNONS & FUELING TANK STATIONS
   // ============================================================================
   const helmConsole = new THREE.Group();
   helmConsole.position.set(0, 0, mapId === 'submersible' ? -33.2 : -31.8);
   const helmStand = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.15, 1.3), tableTopMat);
   helmStand.position.y = 0.575;
   helmConsole.add(helmStand);
+  const radarDisplay = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.65), radarMat);
+  radarDisplay.position.set(0.8, 1.25, 0.35);
+  radarDisplay.rotation.x = -0.45;
+  helmConsole.add(radarDisplay);
   const helmWheel = new THREE.Group();
   helmWheel.position.set(0, 1.35, 0.72);
   helmWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.05, 10, 24), tableTopMat));
+  for (let sp = 0; sp < 4; sp++) {
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.96, 8), brassMat);
+    spoke.rotation.z = (sp / 4) * Math.PI;
+    helmWheel.add(spoke);
+  }
   helmConsole.add(helmWheel);
   animatedSpinners.push(helmWheel);
   shipGroup.add(helmConsole);
@@ -511,10 +765,13 @@ export function buildShipWorld(
       wheel.position.set(ex < 0 ? 2.35 : -2.35, 1.3, 0);
       engBlock.add(wheel);
       flywheels.push(wheel);
+      const gauge = new THREE.Mesh(new THREE.CircleGeometry(0.38, 18), gaugeMat);
+      gauge.position.set(ex < 0 ? 2.25 : -2.25, 1.65, 1.7);
+      gauge.rotation.y = ex < 0 ? Math.PI / 2 : -Math.PI / 2;
+      engBlock.add(gauge);
       shipGroup.add(engBlock);
     });
   } else if (mapId === 'galleon') {
-    // Pirate Broadside Cannons in Powder Hold + Gold Treasure Chests
     [-8.5, 8.5].forEach((cx) => {
       const cannon = new THREE.Group();
       cannon.position.set(cx, 0.65, 27.8);
@@ -538,8 +795,9 @@ export function buildShipWorld(
     shipGroup.add(goldPile);
   }
 
-  // Lighting Rig (Visible brass fixtures + bright interior & outer deck lights)
-  const mainSaloonCol = mapId === 'submersible' ? 0x67e8f9 : mapId === 'galleon' ? 0xffb347 : 0xffdf9e;
+  // Lighting Rig (Warm saloon lanterns + moonlit deck lamps)
+  const mainSaloonCol =
+    mapId === 'submersible' ? 0x67e8f9 : mapId === 'galleon' ? 0xffb347 : 0xffdf9e;
   const addCeilingLamp = (x: number, y: number, z: number, col: number, intensity = 26) => {
     const fixture = new THREE.Group();
     fixture.position.set(x, y + 0.42, z);
@@ -569,7 +827,6 @@ export function buildShipWorld(
     [0, 3.4, 27.5, mapId === 'submersible' ? 0x06b6d4 : 0xffbe73],
     [0, 3.4, -16.5, 0xfde68a],
     [0, 3.4, 16.5, 0xfde68a],
-    // Outer Promenade & Bow Deck Lanterns
     [-18.0, 3.2, -34.0, 0xffd27d],
     [18.0, 3.2, -34.0, 0xffd27d],
     [-21.5, 3.2, 10.0, 0xffd27d],
@@ -591,32 +848,58 @@ export function buildShipWorld(
   });
 
   // ============================================================================
-  // 6. INTERACTIVE TASK BEACONS & VENTS (Synced per map)
+  // 6. INTERACTIVE TASK BEACONS, 3D FUEL DRUMS & VENTS
   // ============================================================================
   mapDef.tasks.forEach((t) => {
     const ped = new THREE.Group();
     ped.position.set(t.x, 0, t.z);
-    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 1.05, 12), brassMat);
-    stand.position.y = 0.525;
-    ped.add(stand);
+
+    if (t.type === 'fuel') {
+      // Dedicated Marine Fuel Reservoir Barrel + Brass Funnel Intake
+      const drum = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.44, 0.96, 18),
+        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.4, metalness: 0.45 }),
+      );
+      drum.position.y = 0.48;
+      drum.castShadow = shadowsEnabled;
+      ped.add(drum);
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.435, 0.435, 0.16, 18),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35 }),
+      );
+      band.position.y = 0.52;
+      ped.add(band);
+      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.05, 0.22, 14), brassMat);
+      funnel.position.y = 1.07;
+      ped.add(funnel);
+    } else {
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 1.05, 12), brassMat);
+      stand.position.y = 0.525;
+      ped.add(stand);
+    }
 
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.24, 0),
       new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.9,
+        color: t.type === 'fuel' ? 0xf59e0b : 0x38bdf8,
+        emissive: t.type === 'fuel' ? 0xd97706 : 0x0284c7,
+        emissiveIntensity: 0.95,
         roughness: 0.2,
         metalness: 0.3,
       }),
     );
-    beacon.position.y = 1.42;
+    beacon.position.y = 1.48;
     ped.add(beacon);
     taskBeacons.set(t.id, beacon);
 
     const floorRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.7, 0.82, 24),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.65 }),
+      new THREE.RingGeometry(0.72, 0.85, 24),
+      new THREE.MeshBasicMaterial({
+        color: t.type === 'fuel' ? 0xf59e0b : 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.7,
+      }),
     );
     floorRing.rotation.x = -Math.PI / 2;
     floorRing.position.y = 0.035;
@@ -636,11 +919,6 @@ export function buildShipWorld(
     shipGroup.add(ventGroup);
   });
 
-  // Subtle glow strips in Saloon walls
-  const lanternBulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), warmGlowMat);
-  lanternBulb.position.set(0, 3.8, 0);
-  shipGroup.add(lanternBulb);
-
   return {
     worldRoot,
     shipGroup,
@@ -652,9 +930,41 @@ export function buildShipWorld(
     bellMesh,
     update: (time: number, lightsSabotaged: boolean, criticalSabotage: boolean) => {
       oceanUniforms.uTime.value = time;
+      textures.waterBump.offset.set(time * 0.025, time * 0.018);
+
       const swayMult = mapId === 'submersible' ? 0.35 : mapId === 'galleon' ? 1.55 : 1.0;
-      shipGroup.rotation.z = Math.sin(time * 0.65) * 0.012 * swayMult;
-      shipGroup.rotation.x = Math.cos(time * 0.45) * 0.008 * swayMult;
+      const roll = Math.sin(time * 0.72) * 0.014 * swayMult;
+      const pitch = Math.cos(time * 0.48) * 0.009 * swayMult;
+      shipGroup.rotation.z = roll;
+      shipGroup.rotation.x = pitch;
+
+      // Hanging chandeliers counter-sway realistically with ship roll!
+      chandeliers.forEach((ch, i) => {
+        ch.rotation.z = -roll * 2.2 + Math.sin(time * 1.4 + i) * 0.02;
+        ch.rotation.x = -pitch * 1.8;
+      });
+
+      // Rising Sovereign Smokestack Plume
+      smokePuffs.forEach(({ mesh, seed }) => {
+        const life = (time * 0.14 + seed) % 1;
+        mesh.position.set(
+          Math.sin(time * 0.6 + seed * 6) * (0.4 + life * 1.6),
+          12.8 + life * 16,
+          29 + life * 11,
+        );
+        const s = 0.65 + life * 2.2;
+        mesh.scale.set(s, s * 0.75, s);
+      });
+
+      // Bow & Promenade Ocean Sea Spray Particles
+      sprayDrops.forEach(({ mesh, seed, side }) => {
+        const p = (time * 0.55 + seed) % 1;
+        mesh.position.set(
+          side * (23.2 + p * 3.8),
+          Math.sin(p * Math.PI) * 1.9 - 0.3,
+          -40 + p * 18,
+        );
+      });
 
       helmWheel.rotation.z = Math.sin(time * 0.5) * 0.22;
       animatedSpinners.forEach((sp, i) => {
@@ -668,11 +978,11 @@ export function buildShipWorld(
       });
       taskBeacons.forEach((b, idx) => {
         b.rotation.y = time * 1.6;
-        b.position.y = 1.42 + Math.sin(time * 2.5 + idx.length) * 0.08;
+        b.position.y = 1.48 + Math.sin(time * 2.5 + idx.length) * 0.08;
       });
 
-      wakeMat.opacity = 0.28 + Math.sin(time * 2.4) * 0.12;
-      bowWake.position.z = -45.5 + Math.sin(time * 2.2) * 0.6;
+      wakeMat.opacity = 0.28 + Math.sin(time * 2.4) * 0.14;
+      bowWake.position.z = -45.5 + Math.sin(time * 2.2) * 0.65;
 
       const targetIntensity = lightsSabotaged ? 2.2 : 26;
       interiorLights.forEach((l) => {

@@ -91,7 +91,7 @@ export type RoomId =
 export interface ShipTask {
   id: string;
   roomId: RoomId;
-  type: 'wires' | 'valves' | 'radar' | 'medscan' | 'manifest' | 'helm';
+  type: 'wires' | 'valves' | 'radar' | 'medscan' | 'manifest' | 'helm' | 'fuel';
   labelEn: string;
   labelUr: string;
   x: number;

@@ -1360,6 +1360,7 @@ export default function App() {
         onPointerLockChange={setPointerLocked}
         triggerKnifeSwingRef={triggerKnifeSwingRef}
         mobileMoveRef={mobileMoveRef}
+        activeTaskType={phase === 'playing' && activeTask ? activeTask.type : null}
       />
 
       {/* Splash, Main Menu, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}

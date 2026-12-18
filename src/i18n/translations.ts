@@ -145,6 +145,8 @@ export const TRANSLATIONS = {
     connectingCloud: 'Connecting to Global Server...',
     onlineRoomBadge: 'GLOBAL ONLINE',
     lanRoomBadge: 'LOCAL LAN',
+    wardrobe3dHint: 'Drag 360° to inspect Coat, Hat & Visor',
+    mapBlueprintLabel: 'Vessel Deck Blueprint',
   },
   ur: {
     studioPresent: 'FARFX GAMES KI PESH-KASH',
@@ -290,6 +292,8 @@ export const TRANSLATIONS = {
     connectingCloud: 'Global Server se jor raha hai...',
     onlineRoomBadge: 'GLOBAL ONLINE',
     lanRoomBadge: 'LOCAL LAN',
+    wardrobe3dHint: 'Topi, Coat aur Chashma dekhne ke liye ghumayein',
+    mapBlueprintLabel: 'Jahaz ka Naqsha (Blueprint)',
   },
 } as const;
 

@@ -14,6 +14,7 @@ import { buildShipWorld, type ShipWorldHandles } from '../engine/shipBuilder';
 import {
   createCharacterModel,
   createDeadBodyMesh,
+  createFuelCanGroup,
   createKnifeGroup,
   type CharacterRig,
 } from '../engine/characterBuilder';
@@ -52,6 +53,7 @@ export interface ShipViewportProps {
   onPointerLockChange?: (locked: boolean) => void;
   triggerKnifeSwingRef?: React.MutableRefObject<(() => void) | null>;
   mobileMoveRef?: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
+  activeTaskType?: ShipTask['type'] | null;
 }
 
 export const ShipViewport: React.FC<ShipViewportProps> = ({
@@ -73,6 +75,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   onPointerLockChange,
   triggerKnifeSwingRef,
   mobileMoveRef,
+  activeTaskType = null,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -88,6 +91,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   sonarRef.current = sonarActiveUntil;
   const killerSeatRef = useRef(cinematicKillerSeatIndex);
   killerSeatRef.current = cinematicKillerSeatIndex;
+  const activeTaskTypeRef = useRef<ShipTask['type'] | null>(activeTaskType);
+  activeTaskTypeRef.current = activeTaskType;
 
   const rebuildMapWorldRef = useRef<((nextMapId: MapId) => void) | null>(null);
 
@@ -198,19 +203,75 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       mapIdRef.current,
     );
 
+    // First-Person ViewModel (Officer Sleeves + Gloved Hands + Knife / Fuel Can / Wrench)
     const viewModel = new THREE.Group();
-    const vmHand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.052, 0.3, 10),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }),
-    );
+    const vmSleeveMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55 });
+    const vmGloveMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
+    const vmBrassMat = new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.25, metalness: 0.9 });
+
+    // 1. Imposter Blade ViewModel
+    const vmKnifeGroup = new THREE.Group();
+    const vmHand = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.28, 12), vmSleeveMat);
     vmHand.rotation.x = Math.PI / 2 - 0.35;
-    vmHand.position.set(0.28, -0.26, -0.42);
-    viewModel.add(vmHand);
+    vmHand.position.set(0.28, -0.27, -0.4);
+    vmKnifeGroup.add(vmHand);
+    const vmGlove = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), vmGloveMat);
+    vmGlove.position.set(0.28, -0.22, -0.53);
+    vmKnifeGroup.add(vmGlove);
 
     const vmKnife = createKnifeGroup();
     vmKnife.position.set(0.29, -0.22, -0.56);
     vmKnife.rotation.set(-0.65, -0.2, 0.15);
-    viewModel.add(vmKnife);
+    vmKnifeGroup.add(vmKnife);
+    viewModel.add(vmKnifeGroup);
+
+    // 2. Active Fuel Pouring ViewModel (Hands + Tilting 3D Red Fuel Jerrycan + Flowing Amber Droplets)
+    const vmFuelGroup = new THREE.Group();
+    const pourRightArm = new THREE.Group();
+    pourRightArm.position.set(0.22, -0.18, -0.48);
+    const pourSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.054, 0.3, 12), vmSleeveMat);
+    pourSleeve.rotation.x = Math.PI / 2 - 0.25;
+    pourSleeve.position.set(0.08, -0.06, 0.12);
+    pourRightArm.add(pourSleeve);
+
+    const vmFuelCan = createFuelCanGroup();
+    vmFuelCan.rotation.set(0.18, -0.35, 0.72);
+    pourRightArm.add(vmFuelCan);
+    vmFuelGroup.add(pourRightArm);
+
+    // Left hand steadying a brass funnel target
+    const leftFunnelArm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.28, 12), vmSleeveMat);
+    leftFunnelArm.rotation.set(Math.PI / 2 - 0.2, 0, -0.3);
+    leftFunnelArm.position.set(-0.24, -0.28, -0.46);
+    vmFuelGroup.add(leftFunnelArm);
+    const funnelCup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.035, 0.13, 14), vmBrassMat);
+    funnelCup.position.set(-0.08, -0.26, -0.62);
+    vmFuelGroup.add(funnelCup);
+
+    const fuelDroplets: THREE.Mesh[] = [];
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const dropGeo = new THREE.SphereGeometry(0.016, 8, 8);
+    for (let d = 0; d < 12; d++) {
+      const drop = new THREE.Mesh(dropGeo, dropMat);
+      vmFuelGroup.add(drop);
+      fuelDroplets.push(drop);
+    }
+    vmFuelGroup.visible = false;
+    viewModel.add(vmFuelGroup);
+
+    // 3. Calibration / Engineer Brass Wrench ViewModel
+    const vmWrenchGroup = new THREE.Group();
+    const wrenchArm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.28, 12), vmSleeveMat);
+    wrenchArm.rotation.x = Math.PI / 2 - 0.3;
+    wrenchArm.position.set(0.24, -0.25, -0.42);
+    vmWrenchGroup.add(wrenchArm);
+    const wrenchBar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.018), vmBrassMat);
+    wrenchBar.position.set(0.22, -0.15, -0.56);
+    wrenchBar.rotation.set(-0.3, 0, 0.25);
+    vmWrenchGroup.add(wrenchBar);
+    vmWrenchGroup.visible = false;
+    viewModel.add(vmWrenchGroup);
+
     viewModel.visible = false;
     camera.add(viewModel);
 
@@ -682,13 +743,44 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               : 0;
           const eyeHeight = local.inVent ? 0.55 : local.alive ? 1.62 + bobOffset : 2.1;
 
+          const swellRoll =
+            currentMapId === 'submersible' ? 0 : Math.sin(elapsed * 0.72) * 0.008;
           camera.position.set(local.x, eyeHeight, local.z);
-          _euler.set(local.pitch, local.yaw, 0, 'YXZ');
+          _euler.set(local.pitch, local.yaw, swellRoll, 'YXZ');
           camera.quaternion.setFromEuler(_euler);
 
-          viewModel.visible = local.alive && !local.inVent;
-          vmKnife.visible = local.team === 'imposter';
-          if (knifeSwingTimeRef.current > 0) {
+          const taskMode = activeTaskTypeRef.current;
+          vmSleeveMat.color.set(local.color);
+
+          const showFuelAnim = local.alive && !local.inVent && taskMode === 'fuel';
+          const showWrenchAnim =
+            local.alive && !local.inVent && taskMode !== null && taskMode !== 'fuel';
+          const showKnifeAnim =
+            local.alive && !local.inVent && taskMode === null && local.team === 'imposter';
+
+          viewModel.visible = showFuelAnim || showWrenchAnim || showKnifeAnim;
+          vmFuelGroup.visible = showFuelAnim;
+          vmWrenchGroup.visible = showWrenchAnim;
+          vmKnifeGroup.visible = showKnifeAnim;
+
+          if (showFuelAnim) {
+            pourRightArm.rotation.z = 0.18 + Math.sin(elapsed * 3.5) * 0.06;
+            pourRightArm.position.y = -0.15 + Math.sin(elapsed * 3.5) * 0.015;
+            fuelDroplets.forEach((drop, idx) => {
+              const t = (elapsed * 2.2 + idx / fuelDroplets.length) % 1;
+              drop.position.set(
+                THREE.MathUtils.lerp(0.05, -0.08, t),
+                THREE.MathUtils.lerp(-0.04, -0.25, t * t),
+                THREE.MathUtils.lerp(-0.56, -0.62, t),
+              );
+            });
+            viewModel.position.set(0, 0, 0);
+            viewModel.rotation.x = 0;
+          } else if (showWrenchAnim) {
+            wrenchBar.rotation.z = 0.25 + Math.sin(elapsed * 6.0) * 0.45;
+            viewModel.position.set(0, 0, 0);
+            viewModel.rotation.x = 0;
+          } else if (knifeSwingTimeRef.current > 0) {
             knifeSwingTimeRef.current = Math.max(0, knifeSwingTimeRef.current - dt);
             const swing = Math.sin((knifeSwingTimeRef.current / 0.35) * Math.PI);
             viewModel.position.set(0, 0, -swing * 0.28);

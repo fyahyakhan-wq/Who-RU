@@ -231,6 +231,7 @@ export const DEFAULT_TASKS: ShipTask[] = [
   { id: 'task_manifest', roomId: 'cargo', type: 'manifest', labelEn: 'Verify Cargo Hold Manifest', labelUr: 'Cargo Saman ki Ginti Karein', x: -16.5, z: -5.8, completed: false },
   { id: 'task_wires', roomId: 'galley', type: 'wires', labelEn: 'Reconnect Galley Power Junction', labelUr: 'Kitchen ki Taarein Jodein', x: 17.5, z: -5.5, completed: false },
   { id: 'task_valves', roomId: 'engine', type: 'valves', labelEn: 'Balance Boiler Steam Valves', labelUr: 'Engine Steam Valves Set Karein', x: 0, z: 30.2, completed: false },
+  { id: 'task_fuel', roomId: 'engine', type: 'fuel', labelEn: 'Pour Fuel into Engine Reserve Tank', labelUr: 'Engine Tank mein Fuel Dalein', x: 10.5, z: 24.2, completed: false },
 ];
 
 export const SHIP_VENTS: VentNode[] = [
@@ -453,6 +454,7 @@ const SUBMERSIBLE_MAP: MapDefinition = {
     { id: 'task_manifest', roomId: 'cargo', type: 'manifest', labelEn: 'Log Cryo Specimen Pods', labelUr: 'Cryo Tanks Check Karein', x: -15.0, z: 4.5, completed: false },
     { id: 'task_wires', roomId: 'galley', type: 'wires', labelEn: 'Seal Airlock Power Circuits', labelUr: 'Airlock Ki Taarein Jodein', x: 15.0, z: -4.5, completed: false },
     { id: 'task_valves', roomId: 'engine', type: 'valves', labelEn: 'Cool Abyssal Reactor Valves', labelUr: 'Reactor Valves Thanda Karein', x: 0, z: 23.2, completed: false },
+    { id: 'task_fuel', roomId: 'engine', type: 'fuel', labelEn: 'Refuel Abyssal Backup Turbine', labelUr: 'Submarine Tank mein Fuel Dalein', x: 6.8, z: 27.5, completed: false },
   ],
   vents: [
     { id: 'vent_comms', roomId: 'comms', x: -16.5, z: -13.0, linksTo: ['vent_cargo', 'vent_medbay'] },
@@ -622,6 +624,7 @@ const GALLEON_MAP: MapDefinition = {
     { id: 'task_manifest', roomId: 'cargo', type: 'manifest', labelEn: 'Count Gold Treasure Chests', labelUr: 'Sone ke Sandook Ginein', x: -15.5, z: -5.5, completed: false },
     { id: 'task_wires', roomId: 'galley', type: 'wires', labelEn: 'Light Storm Deck Lanterns', labelUr: 'Toofani Lalten Jalayein', x: 16.0, z: -5.0, completed: false },
     { id: 'task_valves', roomId: 'engine', type: 'valves', labelEn: 'Prime Broadside Cannons', labelUr: 'Topon ka Barood Check Karein', x: 0, z: 28.5, completed: false },
+    { id: 'task_fuel', roomId: 'engine', type: 'fuel', labelEn: 'Pour Lantern & Furnace Fuel', labelUr: 'Jahaz Tank mein Fuel Dalein', x: 8.2, z: 23.6, completed: false },
   ],
   vents: [
     { id: 'vent_comms', roomId: 'comms', x: -16.8, z: -13.0, linksTo: ['vent_cargo', 'vent_medbay'] },

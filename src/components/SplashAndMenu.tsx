@@ -18,7 +18,6 @@ import {
   RefreshCw,
   Send,
   Settings,
-  Smartphone,
   Users,
   Volume2,
   Wifi,
@@ -36,7 +35,6 @@ import type {
 import { ROLES } from '../types/game';
 import { useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import { formatBytesToMb, useUpdateChecker } from '../hooks/useUpdateChecker';
 import {
   HAT_OPTIONS,
@@ -45,7 +43,9 @@ import {
   getLevelInfo,
   type PlayerProfile,
 } from '../engine/progression';
-import { MAP_LIST } from '../engine/shipLayout';
+import { MAP_LIST, getMapDefinition } from '../engine/shipLayout';
+import { CharacterPreview3D } from './CharacterPreview3D';
+import { MapPreviewMiniSvg, MapPreviewShowcase } from './MapPreviewCard';
 import menuVoyageBackdrop from '../assets/images/menu_ocean_voyage_1797508787595.jpg';
 
 interface SplashAndMenuProps {
@@ -122,9 +122,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   onToggleMic,
 }) => {
   const t = useT(settings.language);
-  const pwa = usePWAInstall();
   const updater = useUpdateChecker();
   const lvInfo = getLevelInfo(profile.xp);
+  const selectedMapDef = getMapDefinition(selectedMapId);
   const [optTab, setOptTab] = useState<'language' | 'display' | 'sound' | 'updates'>('language');
   const [mpTab, setMpTab] = useState<'online' | 'lan'>('online');
   const [spPlayers, setSpPlayers] = useState(10);
@@ -135,7 +135,6 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
   const [copiedText, setCopiedText] = useState<string | null>(null);
-  const [installHint, setInstallHint] = useState<string | null>(null);
   const [bgFailed, setBgFailed] = useState(false);
 
   useEffect(() => {
@@ -414,33 +413,6 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   {t.quitGame}
                 </span>
               </button>
-
-              {!pwa.isInstalled && (
-                <button
-                  onClick={async () => {
-                    clickSfx();
-                    if (pwa.canInstall) {
-                      await pwa.install();
-                    } else if (pwa.isIOS) {
-                      setInstallHint(t.installIosHint);
-                    } else {
-                      setInstallHint(t.installManualHint);
-                    }
-                  }}
-                  className="flex items-center justify-between px-5 py-3 bg-[#0c1424]/95 border border-sky-400/30 text-sky-200 text-sm font-semibold rounded-lg hover:border-sky-400/70 transition-colors whitespace-nowrap"
-                >
-                  <span className="flex items-center gap-3">
-                    <Smartphone className="w-4 h-4 text-sky-400" />
-                    {t.installMobileApp}
-                  </span>
-                </button>
-              )}
-
-              {installHint && (
-                <p className="text-xs text-sky-200/90 bg-[#0c1424] border border-sky-400/30 rounded-lg px-3.5 py-2.5 leading-relaxed">
-                  {installHint}
-                </p>
-              )}
             </nav>
 
             {/* Crewmate & Imposter Roles Preview */}
@@ -482,36 +454,34 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </button>
             </div>
 
+            {/* Live Interactive 3D Character Preview (Hat, Coat, Visor) */}
+            <CharacterPreview3D
+              playerName={settings.playerName}
+              skinColor={profile.skinColor}
+              hatId={profile.hatId}
+              visorId={profile.visorId}
+              hintText={t.wardrobe3dHint}
+            />
+
             {/* XP & Rank Summary */}
-            <div className="p-4 bg-[#070b12] border border-[#d4a353]/35 rounded-xl flex items-center gap-4">
-              <div
-                className="w-14 h-16 rounded-xl border-2 border-white/25 flex flex-col items-center justify-center shrink-0 shadow-inner"
-                style={{ backgroundColor: profile.skinColor }}
-              >
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/50 text-white uppercase">
-                  {profile.hatId === 'none' ? 'CREW' : profile.hatId.split('_')[0]}
+            <div className="p-3.5 bg-[#070b12] border border-[#d4a353]/35 rounded-xl space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-white truncate">
+                  Lv.{lvInfo.level} · {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
                 </span>
-                <span className="mt-1 w-8 h-2.5 rounded bg-cyan-300/90 border border-black/40" />
+                <span className="font-mono-tabular text-[#d4a353]">{profile.xp} XP</span>
               </div>
-              <div className="flex-1 min-w-0 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-white truncate">
-                    Lv.{lvInfo.level} · {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
-                  </span>
-                  <span className="font-mono-tabular text-[#d4a353]">{profile.xp} XP</span>
-                </div>
-                <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#d4a353]"
-                    style={{ width: `${lvInfo.progressPct}%` }}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
-                  <span>Matches: {profile.matchesPlayed}</span>
-                  <span>Wins: {profile.wins}</span>
-                  <span>Tasks: {profile.tasksDone}</span>
-                  <span>Kills: {profile.kills}</span>
-                </div>
+              <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#d4a353]"
+                  style={{ width: `${lvInfo.progressPct}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
+                <span>Matches: {profile.matchesPlayed}</span>
+                <span>Wins: {profile.wins}</span>
+                <span>Tasks: {profile.tasksDone}</span>
+                <span>Kills: {profile.kills}</span>
               </div>
             </div>
 
@@ -648,9 +618,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 />
               </div>
 
-              {/* Map Selection */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5 flex items-center gap-1.5">
+              {/* Map Selection + Visual Ship Blueprint Preview */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-medium text-slate-300 flex items-center gap-1.5">
                   <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
                   {t.selectMap}
                 </label>
@@ -663,21 +633,29 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         clickSfx();
                         onSelectMap(m.id);
                       }}
-                      className={`p-2.5 rounded-lg border text-left transition-colors ${
+                      className={`p-2 rounded-lg border text-left transition-colors space-y-1.5 ${
                         selectedMapId === m.id
                           ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
                           : 'bg-[#070b12] border-white/10 text-slate-300 hover:border-white/30'
                       }`}
                     >
-                      <p className="text-xs font-bold truncate" style={{ color: m.badgeColor }}>
-                        {settings.language === 'ur' ? m.nameUr : m.nameEn}
-                      </p>
-                      <p className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">
-                        {settings.language === 'ur' ? m.subtitleUr : m.subtitleEn}
-                      </p>
+                      <MapPreviewMiniSvg map={m} />
+                      <div>
+                        <p className="text-xs font-bold truncate" style={{ color: m.badgeColor }}>
+                          {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                        </p>
+                        <p className="text-[10px] text-slate-400 line-clamp-1 mt-0.5">
+                          {settings.language === 'ur' ? m.subtitleUr : m.subtitleEn}
+                        </p>
+                      </div>
                     </button>
                   ))}
                 </div>
+                <MapPreviewShowcase
+                  map={selectedMapDef}
+                  language={settings.language}
+                  titleLabel={t.mapBlueprintLabel}
+                />
               </div>
 
               {/* Role Preference: Random / Crewmate / Imposter */}
@@ -1300,8 +1278,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </form>
             </div>
 
-            {isLobbyHost && (
-              <div className="space-y-1.5">
+            {isLobbyHost ? (
+              <div className="space-y-2.5">
                 <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                   <MapIcon className="w-3.5 h-3.5 text-[#d4a353]" />
                   {t.selectMap}
@@ -1315,17 +1293,31 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         clickSfx();
                         onSelectMap(m.id);
                       }}
-                      className={`px-2.5 py-2 rounded-lg border text-xs font-bold truncate ${
+                      className={`p-2 rounded-lg border text-left space-y-1.5 ${
                         selectedMapId === m.id
                           ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
                           : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
                       }`}
                     >
-                      {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                      <MapPreviewMiniSvg map={m} />
+                      <p className="text-xs font-bold truncate">
+                        {settings.language === 'ur' ? m.nameUr : m.nameEn}
+                      </p>
                     </button>
                   ))}
                 </div>
+                <MapPreviewShowcase
+                  map={selectedMapDef}
+                  language={settings.language}
+                  titleLabel={t.mapBlueprintLabel}
+                />
               </div>
+            ) : (
+              <MapPreviewShowcase
+                map={selectedMapDef}
+                language={settings.language}
+                titleLabel={t.mapBlueprintLabel}
+              />
             )}
 
             {isLobbyHost ? (

@@ -81,6 +81,26 @@ class SoundEngine {
     osc.stop(now + 0.08);
   }
 
+  public playFuelPour() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    // Bubbling liquid glug + soft splash resonance
+    const baseFreq = 185 + Math.random() * 140;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, now + 0.075);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
   public playFootstep(onWood = true) {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
