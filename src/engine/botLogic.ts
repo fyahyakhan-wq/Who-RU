@@ -37,7 +37,7 @@ export function recordKillWitnesses(
   }
 }
 
-const CREW_ROLES: RoleId[] = ['captain', 'medic', 'engineer', 'navigator'];
+const CREW_ROLES: RoleId[] = ['captain', 'medic', 'engineer', 'navigator', 'sheriff', 'detective', 'jester'];
 const IMPOSTER_ROLES: RoleId[] = ['assassin', 'saboteur', 'deceiver'];
 
 export function assignRoles(

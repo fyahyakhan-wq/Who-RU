@@ -1,16 +1,33 @@
 import * as THREE from 'three';
 
+import type { LobbyTheme } from '../types/game';
+
 export interface LobbyRoomWorld {
   group: THREE.Group;
   wardrobeStation: THREE.Vector3;
+  minigameStation: THREE.Vector3;
+  bellStation: THREE.Vector3;
+  jukeboxStation: THREE.Vector3;
+  seatPositions: THREE.Vector3[];
   tableCenter: THREE.Vector3;
   roomHalfW: number;
   roomHalfD: number;
+  setTheme: (theme: LobbyTheme) => void;
   update: (elapsed: number) => void;
   dispose: () => void;
 }
 
-export function buildLobbyRoomWorld(): LobbyRoomWorld {
+const LOBBY_THEME_COLORS: Record<
+  LobbyTheme,
+  { wall: number; floor: number; rug: number; accent: number; windowGlow: number; hemiTop: number }
+> = {
+  royal_gold: { wall: 0x261810, floor: 0x3b2416, rug: 0x7f1d2e, accent: 0xd4a353, windowGlow: 0x0ea5e9, hemiTop: 0xfef3c7 },
+  pirate_tavern: { wall: 0x2c1b12, floor: 0x3d2a18, rug: 0x5c2d0e, accent: 0xf59e0b, windowGlow: 0x0d9488, hemiTop: 0xfde68a },
+  winter_snow: { wall: 0x1e293b, floor: 0x334155, rug: 0x0369a1, accent: 0xbae6fd, windowGlow: 0x7dd3fc, hemiTop: 0xe0f2fe },
+  halloween: { wall: 0x1a1026, floor: 0x23171f, rug: 0x581c87, accent: 0xf97316, windowGlow: 0x7e22ce, hemiTop: 0xfdba74 },
+};
+
+export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): LobbyRoomWorld {
   const group = new THREE.Group();
   const roomHalfW = 7.4;
   const roomHalfD = 6.2;
@@ -414,6 +431,51 @@ export function buildLobbyRoomWorld(): LobbyRoomWorld {
   keyDir.position.set(-4, 7, 5);
   group.add(keyDir);
 
+  // Interactive Jukebox Cabinet (Right Front Corner)
+  const jukeboxX = roomHalfW - 1.25;
+  const jukeboxZ = -2.2;
+  const jukeboxBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 1.75, 0.75)), darkMetalMat);
+  jukeboxBody.position.set(jukeboxX, 0.875, jukeboxZ);
+  group.add(jukeboxBody);
+  const jukeboxGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.52, 0.08)), oceanGlowMat);
+  jukeboxGlow.position.set(jukeboxX, 1.32, jukeboxZ + 0.36);
+  group.add(jukeboxGlow);
+
+  // Interactive Mini-Game Dart/Cannon Kiosk (Right Back)
+  const minigameX = roomHalfW - 1.25;
+  const minigameZ = 2.0;
+  const dartStand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 2.0, 1.15)), wainscotingMat);
+  dartStand.position.set(minigameX, 1.0, minigameZ);
+  group.add(dartStand);
+  const dartBoard = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.08, 18)), rugMat);
+  dartBoard.rotation.z = Math.PI / 2;
+  dartBoard.position.set(minigameX - 0.24, 1.45, minigameZ);
+  group.add(dartBoard);
+  const bullseye = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 14)), brassMat);
+  bullseye.rotation.z = Math.PI / 2;
+  bullseye.position.set(minigameX - 0.24, 1.45, minigameZ);
+  group.add(bullseye);
+
+  // Interactive Golden Lobby Bell on the center chart table
+  const bellBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.2, 0.26, 0.1, 14)), darkMetalMat);
+  bellBase.position.set(0.85, 0.96, 0.4);
+  group.add(bellBase);
+  const bellDome = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.18, 0.24, 14)), brassMat);
+  bellDome.position.set(0.85, 1.12, 0.4);
+  group.add(bellDome);
+
+  const setTheme = (theme: LobbyTheme) => {
+    const pal = LOBBY_THEME_COLORS[theme] || LOBBY_THEME_COLORS.royal_gold;
+    wallMat.color.setHex(pal.wall);
+    floorMat.color.setHex(pal.floor);
+    rugMat.color.setHex(pal.rug);
+    brassMat.color.setHex(pal.accent);
+    oceanGlowMat.color.setHex(pal.windowGlow);
+    oceanGlowMat.emissive.setHex(pal.windowGlow);
+    hemi.color.setHex(pal.hemiTop);
+  };
+  setTheme(initialTheme);
+
   const update = (elapsed: number) => {
     fireLight.intensity = 4.2 + Math.sin(elapsed * 8.5) * 0.55 + Math.cos(elapsed * 13.1) * 0.3;
     emberMat.emissiveIntensity = 2.1 + Math.sin(elapsed * 7.2) * 0.4;
@@ -430,9 +492,19 @@ export function buildLobbyRoomWorld(): LobbyRoomWorld {
   return {
     group,
     wardrobeStation: new THREE.Vector3(wardrobeX + 0.85, 0, wardrobeZ),
+    minigameStation: new THREE.Vector3(minigameX - 0.95, 0, minigameZ),
+    bellStation: new THREE.Vector3(0.85, 0, 1.75),
+    jukeboxStation: new THREE.Vector3(jukeboxX - 0.95, 0, jukeboxZ),
+    seatPositions: [
+      new THREE.Vector3(-2.35, 0, 0.2),
+      new THREE.Vector3(2.35, 0, 0.2),
+      new THREE.Vector3(0, 0, -2.1),
+      new THREE.Vector3(0, 0, 2.5),
+    ],
     tableCenter,
     roomHalfW: roomHalfW - 0.9,
     roomHalfD: roomHalfD - 0.9,
+    setTheme,
     update,
     dispose,
   };

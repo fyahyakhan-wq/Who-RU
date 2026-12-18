@@ -350,6 +350,27 @@ class VoiceChatManager {
     }
   }
 
+  public updatePeerDistances(
+    localPos: { x: number; z: number },
+    peerPositions: Record<string, { x: number; z: number }>,
+    proximityEnabled: boolean,
+  ): void {
+    for (const [peerId, rec] of this.peers.entries()) {
+      if (!proximityEnabled) {
+        rec.audioEl.volume = 1;
+        continue;
+      }
+      const p = peerPositions[peerId];
+      if (!p) {
+        rec.audioEl.volume = 0.25;
+        continue;
+      }
+      const dist = Math.hypot(p.x - localPos.x, p.z - localPos.z);
+      const vol = dist <= 3.5 ? 1 : Math.max(0, 1 - (dist - 3.5) / 14);
+      rec.audioEl.volume = vol;
+    }
+  }
+
   public leaveAll(): void {
     this.disableMic();
     if (this.vadTimer !== null) {

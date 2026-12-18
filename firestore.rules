@@ -52,6 +52,7 @@ service cloud.firestore {
           'photoUrl',
           'xp',
           'coins',
+          'trophies',
           'matchesPlayed',
           'wins',
           'kills',
@@ -60,6 +61,10 @@ service cloud.firestore {
           'hatId',
           'visorId',
           'petId',
+          'trailId',
+          'outfitId',
+          'weaponSkinId',
+          'finisherId',
           'ownedItems',
           'createdAt',
           'updatedAt'
@@ -74,6 +79,7 @@ service cloud.firestore {
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
         && data.xp is int && data.xp >= 0 && data.xp <= 10000000
         && (!('coins' in data) || (data.coins is int && data.coins >= 0 && data.coins <= 10000000))
+        && (!('trophies' in data) || (data.trophies is int && data.trophies >= 0 && data.trophies <= 10000000))
         && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
         && data.wins is int && data.wins >= 0 && data.wins <= 1000000
         && data.kills is int && data.kills >= 0 && data.kills <= 1000000
@@ -82,6 +88,10 @@ service cloud.firestore {
         && data.hatId is string && data.hatId.size() >= 1 && data.hatId.size() <= 32 && data.hatId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.visorId is string && data.visorId.size() >= 1 && data.visorId.size() <= 32 && data.visorId.matches('^[a-zA-Z0-9_\\-]+$')
         && (!('petId' in data) || (data.petId is string && data.petId.size() >= 1 && data.petId.size() <= 32 && data.petId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('trailId' in data) || (data.trailId is string && data.trailId.size() >= 1 && data.trailId.size() <= 32 && data.trailId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('outfitId' in data) || (data.outfitId is string && data.outfitId.size() >= 1 && data.outfitId.size() <= 32 && data.outfitId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('weaponSkinId' in data) || (data.weaponSkinId is string && data.weaponSkinId.size() >= 1 && data.weaponSkinId.size() <= 32 && data.weaponSkinId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('finisherId' in data) || (data.finisherId is string && data.finisherId.size() >= 1 && data.finisherId.size() <= 32 && data.finisherId.matches('^[a-zA-Z0-9_\\-]+$')))
         && (!('ownedItems' in data) || (data.ownedItems is list && data.ownedItems.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -108,6 +118,7 @@ service cloud.firestore {
           'photoUrl',
           'xp',
           'coins',
+          'trophies',
           'matchesPlayed',
           'wins',
           'kills',
@@ -116,6 +127,10 @@ service cloud.firestore {
           'hatId',
           'visorId',
           'petId',
+          'trailId',
+          'outfitId',
+          'weaponSkinId',
+          'finisherId',
           'ownedItems',
           'updatedAt'
         ]);

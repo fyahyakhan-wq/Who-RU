@@ -18,7 +18,42 @@ export type ScreenPhase =
 
 export type Team = 'crewmate' | 'imposter';
 
-export type MapId = 'sovereign' | 'submersible' | 'galleon';
+export type MapId = 'sovereign' | 'submersible' | 'galleon' | 'island';
+
+export type GameMode = 'classic' | 'hide_and_seek' | 'infection' | 'ranked';
+
+export type WeatherMode = 'clear' | 'rain' | 'storm' | 'fog';
+
+export type TimeOfDay = 'day' | 'sunset' | 'night';
+
+export type LobbyTheme = 'royal_gold' | 'pirate_tavern' | 'winter_snow' | 'halloween';
+
+export type EmoteId = 'none' | 'wave' | 'laugh' | 'salute' | 'dance' | 'sus';
+
+export type FinisherId = 'cutlass' | 'anchor' | 'lantern';
+
+export type TrailId =
+  | 'none'
+  | 'golden_sparkles'
+  | 'sea_bubbles'
+  | 'shadow_smoke'
+  | 'storm_lightning'
+  | 'emerald_mist';
+
+export type OutfitId =
+  | 'standard'
+  | 'admiral_coat'
+  | 'shadow_ninja'
+  | 'deep_diver'
+  | 'royal_pharaoh'
+  | 'cyber_pirate';
+
+export type WeaponSkinId =
+  | 'classic_steel'
+  | 'golden_cutlass'
+  | 'kraken_fang'
+  | 'frost_blade'
+  | 'solar_wrench';
 
 export type HatId =
   | 'none'
@@ -57,6 +92,9 @@ export type RoleId =
   | 'medic'
   | 'engineer'
   | 'navigator'
+  | 'sheriff'
+  | 'detective'
+  | 'jester'
   | 'assassin'
   | 'saboteur'
   | 'deceiver';
@@ -91,6 +129,11 @@ export interface GameSettings {
   muted: boolean;
   playerName: string;
   touchControls: boolean;
+  proximityVoice?: boolean;
+  touchScale?: number;
+  touchOffsetY?: number;
+  jukeboxTrack?: number;
+  anonymousVotes?: boolean;
 }
 
 export type RoomId =
@@ -108,21 +151,57 @@ export type RoomId =
 export interface ShipTask {
   id: string;
   roomId: RoomId;
-  type: 'wires' | 'valves' | 'radar' | 'medscan' | 'manifest' | 'helm' | 'fuel';
+  type: 'wires' | 'valves' | 'radar' | 'medscan' | 'manifest' | 'helm' | 'fuel' | 'artifact';
   labelEn: string;
   labelUr: string;
   x: number;
   z: number;
   completed: boolean;
+  isCursedArtifact?: boolean;
 }
 
-export type SabotageType = 'none' | 'lights' | 'engine' | 'comms' | 'hull';
+export type SabotageType = 'none' | 'lights' | 'engine' | 'comms' | 'hull' | 'kraken';
 
 export interface SabotageState {
   active: SabotageType;
-  timer: number; // seconds remaining for critical sabotages (engine/hull)
+  timer: number; // seconds remaining for critical sabotages (engine/hull/kraken)
   cooldown: number;
   fixPoints: Array<{ id: string; roomId: RoomId; x: number; z: number; fixed: boolean }>;
+}
+
+export interface FootprintClue {
+  id: string;
+  x: number;
+  z: number;
+  color: string;
+  createdAt: number;
+  ownerId: string;
+}
+
+export interface GhostPing {
+  id: string;
+  x: number;
+  z: number;
+  senderName: string;
+  createdAt: number;
+}
+
+export interface MapPing {
+  id: string;
+  x: number; // normalized 0..100
+  y: number; // normalized 0..100
+  color: string;
+  senderName: string;
+  createdAt: number;
+}
+
+export interface MatchHighlight {
+  id: string;
+  timeSec: number;
+  kind: 'kill' | 'report' | 'sabotage' | 'vote' | 'ability' | 'win';
+  textEn: string;
+  textUr: string;
+  color: string;
 }
 
 export interface PlayerState {
@@ -133,6 +212,14 @@ export interface PlayerState {
   hatId?: HatId;
   visorId?: VisorId;
   petId?: PetId;
+  trailId?: TrailId;
+  outfitId?: OutfitId;
+  weaponSkinId?: WeaponSkinId;
+  finisherId?: FinisherId;
+  emote?: EmoteId;
+  emoteUntil?: number;
+  infected?: boolean;
+  clanTag?: string;
   isBot: boolean;
   isLocal: boolean;
   role: RoleId;
@@ -175,11 +262,17 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   isSystem?: boolean;
+  imposterOnly?: boolean;
 }
 
 export interface MatchConfig {
   mode: 'singleplayer' | 'multiplayer';
+  gameMode?: GameMode;
   mapId: MapId;
+  weatherMode?: WeatherMode;
+  timeOfDay?: TimeOfDay;
+  lobbyTheme?: LobbyTheme;
+  anonymousVotes?: boolean;
   totalPlayers: number;
   imposterCount: number;
   botDifficulty: 'casual' | 'smart' | 'ruthless';
@@ -215,6 +308,11 @@ export interface LobbyPlayer {
   hatId?: HatId;
   visorId?: VisorId;
   petId?: PetId;
+  trailId?: TrailId;
+  outfitId?: OutfitId;
+  weaponSkinId?: WeaponSkinId;
+  emote?: EmoteId;
+  clanTag?: string;
   isHost: boolean;
   ready: boolean;
   micEnabled?: boolean;
@@ -230,14 +328,19 @@ export interface MeetingState {
   votes: Record<string, string | 'skip'>; // voterId -> targetId | 'skip'
   phase: 'discuss' | 'voting' | 'results';
   ejectedName?: string;
+  ejectedColor?: string;
   ejectedWasImposter?: boolean;
+  ejectedWasJester?: boolean;
   resultMessageEn?: string;
   resultMessageUr?: string;
+  anonymousVotes?: boolean;
+  mapPings?: MapPing[];
 }
 
 export interface MatchXpReward {
   totalEarned: number;
   coinsEarned?: number;
+  trophiesEarned?: number;
   oldXp: number;
   newXp: number;
   oldLevel: number;
@@ -247,11 +350,15 @@ export interface MatchXpReward {
 }
 
 export interface GameOverSummary {
-  winner: Team;
+  winner: Team | 'jester';
   reasonEn: string;
   reasonUr: string;
   players: PlayerState[];
   xpReward?: MatchXpReward;
+  highlights?: MatchHighlight[];
+  mapId?: MapId;
+  gameMode?: GameMode;
+  jesterWinnerName?: string;
 }
 
 export const PLAYER_PALETTE: Array<{ hex: string; name: string }> = [
@@ -301,10 +408,10 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     team: 'crewmate',
     nameEn: 'Chief Engineer',
     nameUr: 'Chief Engineer',
-    titleEn: 'Rapid Repair & Diagnostics',
-    titleUr: 'Tez Marammat aur Janch',
-    descEn: 'Completes tasks twice as fast and repairs ship sabotages with boosted speed.',
-    descUr: 'Tasks dugni raftaar se mukammal karein aur kharabiyan foran theek karein.',
+    titleEn: 'Rapid Repair & Vents',
+    titleUr: 'Tez Marammat aur Vents',
+    descEn: 'Completes tasks twice as fast, repairs sabotages quickly, and can sneak through vents.',
+    descUr: 'Tasks dugni raftaar se karein, kharabiyan foran theek karein aur vents use karein.',
     abilityNameEn: 'Overdrive Repair',
     abilityNameUr: 'Tez Marammat',
     abilityCooldown: 20,
@@ -323,6 +430,48 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     abilityNameUr: 'Sonar Pulse',
     abilityCooldown: 18,
     color: '#a78bfa',
+  },
+  sheriff: {
+    id: 'sheriff',
+    team: 'crewmate',
+    nameEn: 'Deck Sheriff',
+    nameUr: 'Jahaz ka Sheriff',
+    titleEn: 'Justice Shot',
+    titleUr: 'Faisla-Kun Goli',
+    descEn: 'Shoot a suspect! Hit the Imposter to save the ship — hit an innocent and you fall.',
+    descUr: 'Shaki player ko shoot karein! Imposter laga to jeet, Crewmate laga to aap khud out.',
+    abilityNameEn: 'Justice Shot',
+    abilityNameUr: 'Faisla-Kun Goli',
+    abilityCooldown: 24,
+    color: '#eab308',
+  },
+  detective: {
+    id: 'detective',
+    team: 'crewmate',
+    nameEn: 'Ship Detective',
+    nameUr: 'Jahaz ka Jasoos',
+    titleEn: 'Footprints & Clues',
+    titleUr: 'Qadmon ke Nishaan',
+    descEn: 'Scan nearby decks to reveal glowing player footprints and forensic killer trails.',
+    descUr: 'Deck scan karein aur chamakte qadmon ke nishaan aur qatil ka suragh dekhein.',
+    abilityNameEn: 'Forensic Scan',
+    abilityNameUr: 'Jasoosi Scan',
+    abilityCooldown: 16,
+    color: '#22d3ee',
+  },
+  jester: {
+    id: 'jester',
+    team: 'crewmate',
+    nameEn: 'The Jester',
+    nameUr: 'Shararti Jester',
+    titleEn: 'Chaos Trickster',
+    titleUr: 'Chaalbaaz',
+    descEn: 'Wild card! Trick the crew into voting YOU out during a meeting to win solo!',
+    descUr: 'Akela jeetne wala role! Logon ko dhoka de kar khud ko vote out karwayein!',
+    abilityNameEn: 'Fake Spark / Taunt',
+    abilityNameUr: 'Shokhi / Dhoka',
+    abilityCooldown: 15,
+    color: '#d946ef',
   },
   assassin: {
     id: 'assassin',
@@ -345,8 +494,8 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     nameUr: 'Takheer-kar',
     titleEn: 'Systems Disruption',
     titleUr: 'Nizam Tabah-kar',
-    descEn: 'Triggers blackouts, engine overloads, and comms jams to trap the crew.',
-    descUr: 'Bijli band karein, engine overload karein aur crewmates ko phansa dein.',
+    descEn: 'Triggers blackouts, engine overloads, comms jams, and Kraken attacks to trap the crew.',
+    descUr: 'Bijli band karein, engine overload karein aur Kraken hamla bhej kar crew ko phansayein.',
     abilityNameEn: 'System Sabotage',
     abilityNameUr: 'Sabotage Chalayein',
     abilityCooldown: 20,

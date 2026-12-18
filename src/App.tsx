@@ -2,13 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ChatMessage,
   DeadBody,
+  EmoteId,
+  FinisherId,
+  GameMode,
   GameOverSummary,
   GameSettings,
   HatId,
   LobbyPlayer,
+  LobbyTheme,
   MapId,
   MatchConfig,
+  MatchHighlight,
   MeetingState,
+  OutfitId,
   PetId,
   PlayerState,
   PublicRoomSummary,
@@ -17,7 +23,11 @@ import type {
   SabotageType,
   ScreenPhase,
   ShipTask,
+  TimeOfDay,
+  TrailId,
   VisorId,
+  WeaponSkinId,
+  WeatherMode,
 } from './types/game';
 import { PLAYER_PALETTE, ROLES } from './types/game';
 import { getMapDefinition, getRoomAt } from './engine/shipLayout';
@@ -32,7 +42,6 @@ import {
 import {
   SKIN_COLOR_OPTIONS,
   awardMatchXp,
-  getLevelInfo,
   isCosmeticUnlocked,
   loadPlayerProfile,
   makeItemKey,
@@ -46,6 +55,28 @@ import { SplashAndMenu } from './components/SplashAndMenu';
 import { TaskMiniGameModal } from './components/TaskMiniGameModal';
 import { MeetingModal } from './components/MeetingModal';
 import { GameHud } from './components/GameHud';
+import {
+  LobbyMiniGameModal,
+  MetaHubModal,
+  SecurityCameraModal,
+  VitalsMonitorModal,
+  type MetaHubTab,
+} from './components/MetaPanels';
+import {
+  BATTLE_PASS_TIERS,
+  JUKEBOX_TRACKS,
+  advanceQuestsAfterMatch,
+  canClaimDailyReward,
+  claimDailyReward,
+  loadMetaState,
+  loadReconnectRoom,
+  rollTreasureChest,
+  saveMetaState,
+  saveReconnectRoom,
+  type ChestRewardResult,
+  type MetaProgressState,
+  type ReconnectRoomInfo,
+} from './engine/metaSystems';
 import { voiceChat } from './engine/voiceChat';
 import { globalOnlineClient } from './engine/globalOnlineClient';
 import { TRANSLATIONS } from './i18n/translations';
@@ -204,6 +235,7 @@ export default function App() {
     };
   }, []);
 
+
   const handleSignIn = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
@@ -344,6 +376,54 @@ export default function App() {
   const [lobbyWardrobeOpen, setLobbyWardrobeOpen] = useState(false);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
   const lobbyRemotePosRef = useRef<Map<string, { x: number; z: number; yaw: number; speed: number }>>(new Map());
+
+  // v1.4.0 Meta Hub, Modes, Weather, Cameras, Vitals, Highlights & Reconnect State
+  const [meta, setMeta] = useState<MetaProgressState>(loadMetaState);
+  const [metaHubTab, setMetaHubTab] = useState<MetaHubTab | null>(null);
+  const [lobbyMiniGameOpen, setLobbyMiniGameOpen] = useState(false);
+  const [camerasOpen, setCamerasOpen] = useState(false);
+  const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [lobbyTheme, setLobbyTheme] = useState<LobbyTheme>('royal_gold');
+  const [activeWeather, setActiveWeather] = useState<WeatherMode>('clear');
+  const [activeTimeOfDay, setActiveTimeOfDay] = useState<TimeOfDay>('day');
+  const [activeGameMode, setActiveGameMode] = useState<GameMode>('classic');
+  const activeGameModeRef = useRef<GameMode>('classic');
+  const activeAnonymousVotesRef = useRef(false);
+  const matchHighlightsRef = useRef<MatchHighlight[]>([]);
+  const cursedArtifactClaimedRef = useRef(false);
+  const [reconnectRoom, setReconnectRoom] = useState<ReconnectRoomInfo | null>(loadReconnectRoom);
+  const pendingJoinCodeRef = useRef<string | null>(null);
+
+  const pushHighlight = useCallback(
+    (kind: MatchHighlight['kind'], textEn: string, textUr: string, color = '#d4a353') => {
+      matchHighlightsRef.current = [
+        ...matchHighlightsRef.current.slice(-19),
+        {
+          id: `hl_${Date.now()}_${Math.random()}`,
+          timeSec: Math.round(matchElapsedRef.current),
+          kind,
+          textEn,
+          textUr,
+          color,
+        },
+      ];
+    },
+    [],
+  );
+
+  // Check URL ?join=ROOMCODE on startup
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const joinCode = params.get('join')?.trim().toUpperCase();
+      if (joinCode && joinCode.length >= 4) {
+        pendingJoinCodeRef.current = joinCode;
+        setReconnectRoom({ code: joinCode, mode: 'online', savedAt: Date.now() });
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }, []);
 
   // Multiplayer WebSocket (LAN/Hotspot), Global Cloud Relay & Voice Chat State
   const wsRef = useRef<WebSocket | null>(null);
@@ -638,6 +718,10 @@ export default function App() {
       else if (kind === 'hat') patch.hatId = id as HatId;
       else if (kind === 'visor') patch.visorId = id as VisorId;
       else if (kind === 'pet') patch.petId = id as PetId;
+      else if (kind === 'trail') patch.trailId = id as TrailId;
+      else if (kind === 'outfit') patch.outfitId = id as OutfitId;
+      else if (kind === 'weapon') patch.weaponSkinId = id as WeaponSkinId;
+      else if (kind === 'finisher') patch.finisherId = id as FinisherId;
 
       const nextProfile: PlayerProfile = { ...curr, ...patch };
       updateProfile(patch);
@@ -650,6 +734,9 @@ export default function App() {
           hatId: nextProfile.hatId,
           visorId: nextProfile.visorId,
           petId: nextProfile.petId,
+          trailId: nextProfile.trailId,
+          outfitId: nextProfile.outfitId,
+          weaponSkinId: nextProfile.weaponSkinId,
         });
         setLobbyPlayers((prev) =>
           prev.map((lp) =>
@@ -660,6 +747,9 @@ export default function App() {
                   hatId: nextProfile.hatId,
                   visorId: nextProfile.visorId,
                   petId: nextProfile.petId,
+                  trailId: nextProfile.trailId,
+                  outfitId: nextProfile.outfitId,
+                  weaponSkinId: nextProfile.weaponSkinId,
                 }
               : lp,
           ),
@@ -669,6 +759,200 @@ export default function App() {
     },
     [lobbyCode, phase, safeSendWs, updateProfile],
   );
+
+  // v1.4.0 Meta Hub, Social, Lobby & Emote Handlers
+  const handleClaimDaily = useCallback(() => {
+    setMeta((prev) => {
+      const { nextState, coinsEarned, streakDay } = claimDailyReward(prev);
+      if (coinsEarned > 0) {
+        updateProfile({ coins: profileRef.current.coins + coinsEarned });
+        soundEngine.playTaskComplete();
+        setForensicToast(
+          settingsRef.current.language === 'ur'
+            ? `Day ${streakDay} Daily Reward: +${coinsEarned} Coins!`
+            : `Day ${streakDay} Daily Reward: +${coinsEarned} Coins!`,
+        );
+        window.setTimeout(() => setForensicToast(null), 3500);
+      }
+      return nextState;
+    });
+  }, [updateProfile]);
+
+  const handleClaimQuest = useCallback(
+    (questId: string) => {
+      setMeta((prev) => {
+        const q = prev.quests.find((item) => item.id === questId);
+        if (!q || q.claimed || q.progress < q.goal) return prev;
+        const next: MetaProgressState = {
+          ...prev,
+          quests: prev.quests.map((item) =>
+            item.id === questId ? { ...item, claimed: true } : item,
+          ),
+        };
+        saveMetaState(next);
+        updateProfile({
+          coins: profileRef.current.coins + q.rewardCoins,
+          xp: profileRef.current.xp + q.rewardXp,
+        });
+        soundEngine.playTaskComplete();
+        return next;
+      });
+    },
+    [updateProfile],
+  );
+
+  const handleOpenChest = useCallback(
+    (tier: 'wooden' | 'captain' | 'royal'): ChestRewardResult | null => {
+      const curr = profileRef.current;
+      const { cost, result } = rollTreasureChest(curr, tier);
+      if (curr.coins < cost) return null;
+      const owned =
+        result.itemKey && !curr.ownedItems.includes(result.itemKey)
+          ? [...curr.ownedItems, result.itemKey]
+          : curr.ownedItems;
+      updateProfile({
+        coins: Math.max(0, curr.coins - cost + result.duplicateRefund),
+        ownedItems: owned,
+      });
+      soundEngine.playTaskComplete();
+      return result;
+    },
+    [updateProfile],
+  );
+
+  const handleClaimPassTier = useCallback(
+    (tierNum: number) => {
+      const tier = BATTLE_PASS_TIERS.find((bt) => bt.tier === tierNum);
+      if (!tier) return;
+      if (profileRef.current.xp < tier.xpRequired) return;
+      setMeta((prev) => {
+        if (prev.claimedBattlePassTiers.includes(tierNum)) return prev;
+        const next: MetaProgressState = {
+          ...prev,
+          claimedBattlePassTiers: [...prev.claimedBattlePassTiers, tierNum],
+        };
+        saveMetaState(next);
+        const owned =
+          tier.bonusItemKey && !profileRef.current.ownedItems.includes(tier.bonusItemKey)
+            ? [...profileRef.current.ownedItems, tier.bonusItemKey]
+            : profileRef.current.ownedItems;
+        updateProfile({
+          coins: profileRef.current.coins + tier.coins,
+          ownedItems: owned,
+        });
+        soundEngine.playTaskComplete();
+        return next;
+      });
+    },
+    [updateProfile],
+  );
+
+  const handleAddFriend = useCallback((name: string, code: string) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    setMeta((prev) => {
+      const next: MetaProgressState = {
+        ...prev,
+        friends: [
+          ...prev.friends,
+          {
+            id: `fr_${Date.now()}`,
+            name: cleanName.slice(0, 20),
+            code: code.trim().toUpperCase().slice(0, 10) || 'SAIL',
+            status: 'online',
+          },
+        ],
+      };
+      saveMetaState(next);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveFriend = useCallback((id: string) => {
+    setMeta((prev) => {
+      const next: MetaProgressState = {
+        ...prev,
+        friends: prev.friends.filter((f) => f.id !== id),
+      };
+      saveMetaState(next);
+      return next;
+    });
+  }, []);
+
+  const handleSaveClan = useCallback((name: string, tag: string, color: string) => {
+    const cleanTag = tag.trim().toUpperCase().slice(0, 4);
+    const cleanName = name.trim().slice(0, 22);
+    if (!cleanName || !cleanTag) return;
+    setMeta((prev) => {
+      const next: MetaProgressState = {
+        ...prev,
+        clan: {
+          name: cleanName,
+          tag: cleanTag,
+          color: color || '#d4a353',
+          wins: prev.clan?.wins || 0,
+        },
+      };
+      saveMetaState(next);
+      return next;
+    });
+  }, []);
+
+  const handleEarnLobbyCoins = useCallback(
+    (coins: number, label: string) => {
+      updateProfile({ coins: profileRef.current.coins + coins });
+      soundEngine.playTaskComplete();
+      setForensicToast(`${label}: +${coins} Coins!`);
+      window.setTimeout(() => setForensicToast(null), 2600);
+    },
+    [updateProfile],
+  );
+
+  const handleDropMapPing = useCallback(
+    (xPct: number, yPct: number) => {
+      const local = playersRef.current.find((p) => p.id === localPlayerId);
+      const ping = {
+        id: `ping_${Date.now()}`,
+        x: Math.max(2, Math.min(98, xPct)),
+        y: Math.max(2, Math.min(98, yPct)),
+        color: local?.color || '#d4a353',
+        senderName: local?.name || settingsRef.current.playerName,
+        createdAt: Date.now(),
+      };
+      setMeeting((prev) =>
+        prev ? { ...prev, mapPings: [...(prev.mapPings || []).slice(-5), ping] } : prev,
+      );
+      if (isMultiplayerRef.current) {
+        safeSendWs({ type: 'game:map_ping', ping });
+      }
+    },
+    [localPlayerId, safeSendWs],
+  );
+
+  const handleTriggerEmote = useCallback(
+    (emote: EmoteId) => {
+      const local = playersRef.current.find((p) => p.id === localPlayerId);
+      if (local) {
+        local.emote = emote;
+        local.emoteUntil = Date.now() + 3000;
+      }
+      soundEngine.playUiClick();
+      setForensicToast(
+        `${local?.name || settingsRef.current.playerName} • ${emote.toUpperCase()}!`,
+      );
+      window.setTimeout(() => setForensicToast(null), 1800);
+    },
+    [localPlayerId],
+  );
+
+  const handleCycleJukebox = useCallback(() => {
+    const nextIdx = ((settingsRef.current.jukeboxTrack ?? 0) + 1) % JUKEBOX_TRACKS.length;
+    updateSettings({ jukeboxTrack: nextIdx });
+    soundEngine.playUiClick();
+    const trk = JUKEBOX_TRACKS[nextIdx];
+    setForensicToast(`♪ ${trk.nameEn}`);
+    window.setTimeout(() => setForensicToast(null), 2000);
+  }, [updateSettings]);
 
   useEffect(() => {
     voiceChat.configure({
@@ -755,6 +1039,11 @@ export default function App() {
           hatId: a.hatId || 'none',
           visorId: a.visorId || 'standard',
           petId: a.petId || 'none',
+          trailId: a.id === myId ? profileRef.current.trailId : 'none',
+          outfitId: a.id === myId ? profileRef.current.outfitId : 'standard',
+          weaponSkinId: a.id === myId ? profileRef.current.weaponSkinId : 'classic_steel',
+          finisherId: a.id === myId ? profileRef.current.finisherId : 'cutlass',
+          clanTag: a.id === myId ? meta.clan?.tag : undefined,
           isBot: a.isBot,
           isLocal: a.id === myId,
           role: a.role,
@@ -769,13 +1058,16 @@ export default function App() {
           pitch: 0,
           speed: 0,
           inVent: false,
-          killCooldown: a.isBot
-            ? a.role === 'assassin'
-              ? 24
-              : 32
-            : a.role === 'assassin'
-              ? 12
-              : 18,
+          killCooldown:
+            activeGameModeRef.current === 'hide_and_seek' && a.team === 'imposter'
+              ? 8
+              : a.isBot
+                ? a.role === 'assassin'
+                  ? 24
+                  : 32
+                : a.role === 'assassin'
+                  ? 12
+                  : 18,
           abilityCooldown: 4,
           tasksCompleted: 0,
           assignedTaskIds,
@@ -791,29 +1083,41 @@ export default function App() {
       matchElapsedRef.current = 0;
       localKillsRef.current = 0;
       matchEndedRef.current = false;
+      matchHighlightsRef.current = [];
+      cursedArtifactClaimedRef.current = false;
 
       const imposter = players.find((p) => p.team === 'imposter') || players[4];
       setCinematicKillerSeat(imposter.seatIndex);
       setIntroPhase(1);
       setPaused(false);
       setLobbyWardrobeOpen(false);
+      setLobbyMiniGameOpen(false);
+      setCamerasOpen(false);
+      setVitalsOpen(false);
       setGameOver(null);
       setMeeting(null);
       setActiveTask(null);
       setPhase('intro_cinematic');
     },
-    [],
+    [meta.clan?.tag],
   );
 
   const handleStartSingleplayer = useCallback(
     (config: MatchConfig) => {
       botDifficultyRef.current = config.botDifficulty;
+      const gMode: GameMode = config.gameMode || 'classic';
+      setActiveGameMode(gMode);
+      activeGameModeRef.current = gMode;
+      setActiveWeather(config.weatherMode || 'clear');
+      setActiveTimeOfDay(config.timeOfDay || 'day');
+      activeAnonymousVotesRef.current = Boolean(config.anonymousVotes);
       const total = Math.max(6, Math.min(10, config.totalPlayers));
       const ids = ['local_0'];
       for (let i = 1; i < total; i++) ids.push(`bot_${i}`);
+      const effImpCount = gMode === 'hide_and_seek' || gMode === 'infection' ? 1 : config.imposterCount;
       const roleMap = assignRoles(
         ids,
-        config.imposterCount,
+        effImpCount,
         undefined,
         config.rolePreference || 'random',
         config.specificRolePreference || 'random',
@@ -1062,13 +1366,21 @@ export default function App() {
       setServerBaseUrl('');
     }
     lobbyRemotePosRef.current.clear();
+    saveReconnectRoom(null);
+    setReconnectRoom(null);
     setLobbyWardrobeOpen(false);
+    setLobbyMiniGameOpen(false);
     setLobbyCode(null);
     setLobbyPlayers([]);
     setLobbyImposterIds([]);
     setPhase('multiplayer_hub');
     void fetchRoomsAndLan('');
   }, [fetchRoomsAndLan, safeSendWs, serverBaseUrl]);
+
+  const handleReconnectRoom = useCallback(() => {
+    if (!reconnectRoom) return;
+    void handleJoinRoom(reconnectRoom.code, reconnectRoom.mode, reconnectRoom.hostUrl);
+  }, [handleJoinRoom, reconnectRoom]);
 
   const handleToggleNoBots = useCallback(
     (nextNoBots: boolean) => {
@@ -1164,14 +1476,28 @@ export default function App() {
       if (matchEndedRef.current) return;
       matchEndedRef.current = true;
       const local = playersRef.current.find((p) => p.id === localPlayerId);
+      const won =
+        summary.winner === 'jester'
+          ? Boolean(local && local.role === 'jester')
+          : Boolean(local && local.team === summary.winner);
       const { updatedProfile, reward } = awardMatchXp(profileRef.current, {
-        won: local ? local.team === summary.winner : false,
+        won,
         aliveAtEnd: Boolean(local?.alive),
         tasksCompleted: local?.tasksCompleted || 0,
         killsEarned: localKillsRef.current,
         isMultiplayer: isMultiplayerRef.current,
+        cursedArtifactBonus: cursedArtifactClaimedRef.current,
+        isRanked: activeGameModeRef.current === 'ranked',
       });
       setProfile(updatedProfile);
+      setMeta((prev) =>
+        advanceQuestsAfterMatch(prev, {
+          won,
+          tasksCompleted: local?.tasksCompleted || 0,
+          killsEarned: localKillsRef.current,
+        }),
+      );
+      pushHighlight('win', summary.reasonEn, summary.reasonUr, '#34d399');
       if (auth.currentUser) {
         void saveCloudProfileUpdate({
           uid: auth.currentUser.uid,
@@ -1180,10 +1506,16 @@ export default function App() {
           profile: updatedProfile,
         }).catch(() => {});
       }
-      setGameOver({ ...summary, xpReward: reward });
+      setGameOver({
+        ...summary,
+        xpReward: reward,
+        highlights: [...matchHighlightsRef.current],
+        mapId: activeMapIdRef.current,
+        gameMode: activeGameModeRef.current,
+      });
       setPhase('gameover');
     },
-    [localPlayerId],
+    [localPlayerId, pushHighlight],
   );
 
   const checkVictory = useCallback(() => {
@@ -1215,22 +1547,41 @@ export default function App() {
       const target = playersRef.current.find((p) => p.id === targetId);
       if (!killer || !target || !target.alive || target.shielded) return;
 
-      target.alive = false;
-      const room = getRoomAt(target.x, target.z, activeMapIdRef.current);
-      bodiesRef.current.push({
-        id: `body_${target.id}_${Date.now()}`,
-        playerId: target.id,
-        playerName: target.name,
-        color: target.color,
-        x: target.x,
-        z: target.z,
-        diedAt: matchElapsedRef.current,
-        killerColorHint: killer.colorName,
-        roomId: (room?.id === 'corridor' ? 'saloon' : room?.id) || 'saloon',
-        reported: false,
-      });
-
-      recordKillWitnesses(killer, target, playersRef.current, botBrainsRef.current, activeMapIdRef.current);
+      // Infection mode: eliminated crewmates convert into infected imposters!
+      if (activeGameModeRef.current === 'infection' && target.team === 'crewmate') {
+        target.team = 'imposter';
+        target.infected = true;
+        target.role = 'assassin';
+        target.killCooldown = 14;
+        pushHighlight(
+          'kill',
+          `${killer.name} infected ${target.name}!`,
+          `${killer.name} ne ${target.name} ko infect kar diya!`,
+          '#a855f7',
+        );
+      } else {
+        target.alive = false;
+        const room = getRoomAt(target.x, target.z, activeMapIdRef.current);
+        bodiesRef.current.push({
+          id: `body_${target.id}_${Date.now()}`,
+          playerId: target.id,
+          playerName: target.name,
+          color: target.color,
+          x: target.x,
+          z: target.z,
+          diedAt: matchElapsedRef.current,
+          killerColorHint: killer.colorName,
+          roomId: (room?.id === 'corridor' ? 'saloon' : room?.id) || 'saloon',
+          reported: false,
+        });
+        recordKillWitnesses(killer, target, playersRef.current, botBrainsRef.current, activeMapIdRef.current);
+        pushHighlight(
+          'kill',
+          `${target.name} eliminated in ${room?.nameEn || 'Deck'}`,
+          `${target.name} ${room?.nameUr || 'Deck'} mein maara gaya`,
+          '#f43f5e',
+        );
+      }
 
       if (killerId === localPlayerId) {
         localKillsRef.current += 1;
@@ -1246,7 +1597,7 @@ export default function App() {
       setHudTick((v) => v + 1);
       checkVictory();
     },
-    [localPlayerId, checkVictory, safeSendWs],
+    [localPlayerId, checkVictory, safeSendWs, pushHighlight],
   );
 
   const applySabotage = useCallback((type: SabotageType, broadcast = true) => {
@@ -1257,17 +1608,23 @@ export default function App() {
 
     sabotageRef.current = {
       active: type,
-      timer: type === 'engine' || type === 'hull' ? 45 : 0,
+      timer: type === 'engine' || type === 'hull' || type === 'kraken' ? 45 : 0,
       cooldown: 28,
       fixPoints,
     };
+    pushHighlight(
+      'sabotage',
+      `${type.toUpperCase()} sabotage triggered!`,
+      `${type.toUpperCase()} kharab kar diya gaya!`,
+      '#f59e0b',
+    );
 
     if (broadcast && isMultiplayerRef.current) {
       safeSendWs({ type: 'game:sabotage', sabotageType: type });
     }
     setSabotageMenuOpen(false);
     setHudTick((v) => v + 1);
-  }, [safeSendWs]);
+  }, [safeSendWs, pushHighlight]);
 
   const applyFixSabotage = useCallback((fixId: string, broadcast = true) => {
     const sab = sabotageRef.current;
@@ -1327,7 +1684,15 @@ export default function App() {
         timeRemaining: 35,
         votes: {},
         phase: 'voting',
+        anonymousVotes: activeAnonymousVotesRef.current,
+        mapPings: [],
       });
+      pushHighlight(
+        'report',
+        reason === 'body' ? `${caller.name} reported ${victimName || 'a body'}` : `${caller.name} rang the Emergency Bell`,
+        reason === 'body' ? `${caller.name} ne laash report ki` : `${caller.name} ne Emergency meeting bulayi`,
+        '#38bdf8',
+      );
       setMeetingChat([]);
       setPhase('meeting');
 
@@ -1339,7 +1704,7 @@ export default function App() {
         });
       }
     },
-    [safeSendWs],
+    [safeSendWs, pushHighlight],
   );
 
   // Unified LAN + Global Online inbound event dispatcher
@@ -1349,8 +1714,9 @@ export default function App() {
       if (type === 'welcome') {
         wsClientIdRef.current = String(msg.clientId || '');
       } else if (type === 'room:joined') {
+        const joinedCode = String(msg.code);
         setLobbyError(null);
-        setLobbyCode(String(msg.code));
+        setLobbyCode(joinedCode);
         wsClientIdRef.current = String(msg.clientId);
         setLobbyHostId(String(msg.hostId));
         setLobbyNoBots(Boolean(msg.noBots));
@@ -1361,6 +1727,14 @@ export default function App() {
           list.map((p) => p.id),
           wsClientIdRef.current,
         );
+        const info: ReconnectRoomInfo = {
+          code: joinedCode,
+          mode: activeTransportRef.current,
+          hostUrl: activeTransportRef.current === 'lan' ? serverBaseUrl || undefined : undefined,
+          savedAt: Date.now(),
+        };
+        saveReconnectRoom(info);
+        setReconnectRoom(info);
         setLobbyChat([]);
         setPhase('lobby');
       } else if (type === 'room:settings') {
@@ -1460,6 +1834,13 @@ export default function App() {
         setMeeting((prev) =>
           prev ? { ...prev, votes: { ...prev.votes, [voterId]: targetId } } : prev,
         );
+      } else if (type === 'game:map_ping') {
+        const ping = msg.ping as NonNullable<MeetingState['mapPings']>[number];
+        if (ping) {
+          setMeeting((prev) =>
+            prev ? { ...prev, mapPings: [...(prev.mapPings || []).slice(-5), ping] } : prev,
+          );
+        }
       }
     };
 
@@ -1560,7 +1941,9 @@ export default function App() {
             });
 
             let ejectedName: string | undefined;
+            let ejectedColor: string | undefined;
             let ejectedWasImposter: boolean | undefined;
+            let ejectedWasJester: boolean | undefined;
             let msgEn = 'No one was thrown overboard (Tie / Skipped).';
             let msgUr = 'Kisi ko jahaz se nahi phenka gaya (Vote barabar ya skip).';
 
@@ -1569,13 +1952,21 @@ export default function App() {
               if (victim) {
                 victim.alive = false;
                 ejectedName = victim.name;
+                ejectedColor = victim.color;
                 ejectedWasImposter = victim.team === 'imposter';
-                msgEn = `${victim.name} was tossed into the sea — they ${
-                  ejectedWasImposter ? 'WERE an Imposter!' : 'were NOT an Imposter.'
-                }`;
-                msgUr = `${victim.name} ko samandar mein phenk diya gaya — woh ${
-                  ejectedWasImposter ? 'Imposter THAY!' : 'Imposter NAHI thay.'
-                }`;
+                ejectedWasJester = victim.role === 'jester';
+                if (ejectedWasJester) {
+                  msgEn = `${victim.name} was THE JESTER — Jester wins solo!`;
+                  msgUr = `${victim.name} JESTER thay — Jester akelay jeet gaye!`;
+                } else {
+                  msgEn = `${victim.name} was tossed into the sea — they ${
+                    ejectedWasImposter ? 'WERE an Imposter!' : 'were NOT an Imposter.'
+                  }`;
+                  msgUr = `${victim.name} ko samandar mein phenk diya gaya — woh ${
+                    ejectedWasImposter ? 'Imposter THAY!' : 'Imposter NAHI thay.'
+                  }`;
+                }
+                pushHighlight('vote', msgEn, msgUr, ejectedWasJester ? '#e879f9' : '#f59e0b');
               }
             }
 
@@ -1583,9 +1974,11 @@ export default function App() {
               ...prev,
               votes: updatedVotes,
               phase: 'results',
-              timeRemaining: 4,
+              timeRemaining: 5,
               ejectedName,
+              ejectedColor,
               ejectedWasImposter,
+              ejectedWasJester,
               resultMessageEn: msgEn,
               resultMessageUr: msgUr,
             };
@@ -1595,9 +1988,21 @@ export default function App() {
         }
 
         if (prev.phase === 'results' && nextTime <= 0) {
-          // End meeting -> check victory or resume playing
+          // End meeting -> Jester solo win, normal victory, or resume playing
           window.setTimeout(() => {
+            const jesterWon = prev.ejectedWasJester;
+            const jesterWinnerName = prev.ejectedName;
             setMeeting(null);
+            if (jesterWon) {
+              finalizeGameOver({
+                winner: 'jester',
+                jesterWinnerName,
+                reasonEn: `${jesterWinnerName || 'The Jester'} tricked the crew and won solo!`,
+                reasonUr: `${jesterWinnerName || 'Jester'} ne sabko dhoka dekar akelay jeet hasil ki!`,
+                players: [...playersRef.current],
+              });
+              return;
+            }
             const aliveCrew = playersRef.current.filter((p) => p.alive && p.team === 'crewmate').length;
             const aliveImp = playersRef.current.filter((p) => p.alive && p.team === 'imposter').length;
             if (aliveImp === 0 || aliveImp >= aliveCrew) {
@@ -1632,21 +2037,27 @@ export default function App() {
       // Sabotage timer
       const sab = sabotageRef.current;
       if (sab.cooldown > 0) sab.cooldown = Math.max(0, sab.cooldown - dt);
-      if (sab.active === 'engine' || sab.active === 'hull') {
+      if (sab.active === 'engine' || sab.active === 'hull' || sab.active === 'kraken') {
         sab.timer -= dt;
         if (sab.timer <= 0) {
           const mapNameEn = getMapDefinition(activeMapIdRef.current).nameEn;
           finalizeGameOver({
             winner: 'imposter',
-            reasonEn: `Critical vessel ${sab.active} sabotage overwhelmed the ${mapNameEn}!`,
-            reasonUr: `Jahaz ka ${sab.active} tabah ho gaya — Imposters jeet gaye!`,
+            reasonEn:
+              sab.active === 'kraken'
+                ? `The Kraken dragged the ${mapNameEn} beneath the waves!`
+                : `Critical vessel ${sab.active} sabotage overwhelmed the ${mapNameEn}!`,
+            reasonUr:
+              sab.active === 'kraken'
+                ? 'Kraken ne jahaz ko samandar mein dabo diya — Imposters jeet gaye!'
+                : `Jahaz ka ${sab.active} tabah ho gaya — Imposters jeet gaye!`,
             players: [...playersRef.current],
           });
           return;
         }
       }
 
-      // Multiplayer position broadcast (15Hz)
+      // Multiplayer position broadcast (15Hz) + Proximity 3D voice attenuation
       if (isMultiplayerRef.current && local && matchElapsedRef.current - lastSyncRef.current > 0.066) {
         lastSyncRef.current = matchElapsedRef.current;
         safeSendWs({
@@ -1658,6 +2069,15 @@ export default function App() {
           speed: local.speed,
           disguisedAsId: local.disguisedAsId,
         });
+        const peerPositions: Record<string, { x: number; z: number }> = {};
+        for (const pl of playersRef.current) {
+          if (pl.id !== local.id) peerPositions[pl.id] = { x: pl.x, z: pl.z };
+        }
+        voiceChat.updatePeerDistances(
+          { x: local.x, z: local.z },
+          peerPositions,
+          Boolean(settingsRef.current.proximityVoice),
+        );
       }
 
       // AI Bots Step (Host or Singleplayer runs bot brain)
@@ -1784,6 +2204,55 @@ export default function App() {
           }
         } else if (local.role === 'navigator') {
           setSonarActiveUntil(performance.now() / 1000 + 8);
+        } else if (local.role === 'sheriff') {
+          const target = playersRef.current.find(
+            (p) => p.alive && p.id !== local.id && Math.hypot(p.x - local.x, p.z - local.z) < 4.5,
+          );
+          if (target) {
+            if (target.team === 'imposter') {
+              applyKill(local.id, target.id, true);
+              setForensicToast(
+                settings.language === 'ur'
+                  ? `Sheriff Shot! ${target.name} IMPOSTER tha!`
+                  : `Justice Shot! ${target.name} was an IMPOSTER!`,
+              );
+            } else {
+              applyKill(target.id, local.id, true);
+              setForensicToast(
+                settings.language === 'ur'
+                  ? `Ghalat nishana! ${target.name} masoom tha!`
+                  : `Misfire! ${target.name} was innocent — Sheriff fell!`,
+              );
+            }
+            window.setTimeout(() => setForensicToast(null), 4000);
+          } else {
+            local.abilityCooldown = 2;
+            setForensicToast('No suspect within Sheriff range (4.5m).');
+            window.setTimeout(() => setForensicToast(null), 2000);
+          }
+        } else if (local.role === 'detective') {
+          const closestBody = bodiesRef.current.find(
+            (b) => Math.hypot(b.x - local.x, b.z - local.z) < 6,
+          );
+          const closest = playersRef.current.find(
+            (p) => p.alive && p.id !== local.id && Math.hypot(p.x - local.x, p.z - local.z) < 6,
+          );
+          if (closestBody) {
+            setForensicToast(
+              settings.language === 'ur'
+                ? `Detective Scan: Qatil ka rang ${closestBody.killerColorHint} hai!`
+                : `Detective Scan: Killer pigment matches ${closestBody.killerColorHint}!`,
+            );
+          } else if (closest) {
+            setForensicToast(
+              settings.language === 'ur'
+                ? `Detective Scan: ${closest.name} ${closest.team === 'imposter' ? 'MUSHTABA (SUS) hai!' : 'saaf lag raha hai.'}`
+                : `Detective Scan: ${closest.name} reads ${closest.team === 'imposter' ? 'HIGH SUSPICION!' : 'Clear.'}`,
+            );
+          } else {
+            setForensicToast('Move closer to a player or body to scan.');
+          }
+          window.setTimeout(() => setForensicToast(null), 4200);
         } else if (local.role === 'assassin') {
           local.killCooldown = Math.max(0, local.killCooldown - 6);
         } else if (local.role === 'saboteur') {
@@ -1821,6 +2290,9 @@ export default function App() {
       <ShipViewport
         mode={viewportMode}
         mapId={selectedMapId}
+        weatherMode={activeWeather}
+        timeOfDay={activeTimeOfDay}
+        lobbyTheme={lobbyTheme}
         settings={settings}
         playersRef={playersRef}
         bodiesRef={bodiesRef}
@@ -1845,6 +2317,13 @@ export default function App() {
           });
         }}
         onOpenLobbyWardrobe={() => setLobbyWardrobeOpen(true)}
+        onOpenLobbyMiniGame={() => setLobbyMiniGameOpen(true)}
+        onLobbyBellRing={() => {
+          soundEngine.playShipBell();
+          setForensicToast('🔔 Ding! Cabin Bell rung!');
+          window.setTimeout(() => setForensicToast(null), 1600);
+        }}
+        onCycleJukebox={handleCycleJukebox}
         onPointerLockChange={setPointerLocked}
         triggerKnifeSwingRef={triggerKnifeSwingRef}
         mobileMoveRef={mobileMoveRef}
@@ -1932,6 +2411,19 @@ export default function App() {
           speakingIds={speakingIds}
           voiceError={voiceError}
           onToggleMic={handleToggleMic}
+          onOpenMetaHub={setMetaHubTab}
+          lobbyTheme={lobbyTheme}
+          onChangeLobbyTheme={setLobbyTheme}
+          onOpenLobbyMiniGame={() => setLobbyMiniGameOpen(true)}
+          onCycleJukebox={handleCycleJukebox}
+          onTriggerLobbyEmote={handleTriggerEmote}
+          reconnectRoom={reconnectRoom}
+          onReconnectRoom={handleReconnectRoom}
+          onDismissReconnect={() => {
+            saveReconnectRoom(null);
+            setReconnectRoom(null);
+          }}
+          hasDailyReward={canClaimDailyReward(meta)}
         />
       )}
 
@@ -2019,6 +2511,17 @@ export default function App() {
           setPhase('options');
         }}
         onQuitGame={handleQuitGame}
+        onOpenCameras={() => {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setCamerasOpen(true);
+        }}
+        onOpenVitals={() => {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setVitalsOpen(true);
+        }}
+        onTriggerEmote={handleTriggerEmote}
+        touchScale={settings.touchScale}
+        touchOffsetY={settings.touchOffsetY}
       />
 
       {/* Interactive Task Mini-Game Modal */}
@@ -2029,7 +2532,19 @@ export default function App() {
           language={settings.language}
           onComplete={(taskId) => {
             const tk = tasksRef.current.find((item) => item.id === taskId);
-            if (tk) tk.completed = true;
+            if (tk) {
+              tk.completed = true;
+              if (tk.isCursedArtifact && !cursedArtifactClaimedRef.current) {
+                cursedArtifactClaimedRef.current = true;
+                updateProfile({ coins: profileRef.current.coins + 50 });
+                setForensicToast(
+                  settings.language === 'ur'
+                    ? 'Cursed Artifact mil gaya! +50 Bonus Coins & 2x Match Coins!'
+                    : 'Cursed Artifact claimed! +50 Bonus Coins & 2x Match Coins!',
+                );
+                window.setTimeout(() => setForensicToast(null), 4000);
+              }
+            }
             if (localPlayer) localPlayer.tasksCompleted += 1;
             if (isMultiplayerRef.current) {
               safeSendWs({ type: 'game:task', taskId });
@@ -2058,10 +2573,10 @@ export default function App() {
               safeSendWs({ type: 'game:vote', voterId: localPlayerId, targetId });
             }
           }}
-          onSendChat={(text) => {
+          onSendChat={(text, imposterOnly) => {
             if (!localPlayer) return;
             if (isMultiplayerRef.current) {
-              safeSendWs({ type: 'room:chat', text });
+              safeSendWs({ type: 'room:chat', text, imposterOnly });
             } else {
               setMeetingChat((prev) => [
                 ...prev.slice(-40),
@@ -2072,15 +2587,85 @@ export default function App() {
                   senderColor: localPlayer.color,
                   text,
                   timestamp: Date.now(),
+                  imposterOnly,
                 },
               ]);
             }
           }}
+          onDropMapPing={handleDropMapPing}
           isMultiplayer={isMultiplayerRef.current}
           micEnabled={micEnabled}
           speakingIds={speakingIds}
           onToggleMic={handleToggleMic}
         />
+      )}
+
+      {/* v1.4.0 Meta Hub (Daily, Quests, Chests, Battle Pass, Ranked, Friends/Clans, Guide) */}
+      {metaHubTab && (
+        <MetaHubModal
+          tab={metaHubTab}
+          onChangeTab={setMetaHubTab}
+          onClose={() => setMetaHubTab(null)}
+          language={settings.language}
+          playerName={settings.playerName}
+          profile={profile}
+          meta={meta}
+          onClaimDaily={handleClaimDaily}
+          onClaimQuest={handleClaimQuest}
+          onOpenChest={handleOpenChest}
+          onClaimPassTier={handleClaimPassTier}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onSaveClan={handleSaveClan}
+          onStartPractice={() => {
+            setMetaHubTab(null);
+            handleStartSingleplayer({
+              mode: 'singleplayer',
+              gameMode: 'classic',
+              mapId: selectedMapId,
+              weatherMode: 'clear',
+              timeOfDay: 'day',
+              totalPlayers: 6,
+              imposterCount: 1,
+              botDifficulty: 'casual',
+              rolePreference: 'crewmate',
+            });
+          }}
+          lastRoomCode={lobbyCode || undefined}
+        />
+      )}
+
+      {/* v1.4.0 Lobby Mini-Games (+Coins) */}
+      {lobbyMiniGameOpen && (
+        <LobbyMiniGameModal
+          language={settings.language}
+          onClose={() => setLobbyMiniGameOpen(false)}
+          onEarnCoins={handleEarnLobbyCoins}
+        />
+      )}
+
+      {/* v1.4.0 Security Cameras */}
+      {camerasOpen && phase === 'playing' && (
+        <SecurityCameraModal
+          players={playersRef.current}
+          mapId={selectedMapId}
+          onClose={() => setCamerasOpen(false)}
+        />
+      )}
+
+      {/* v1.4.0 Vitals / ECG Monitor */}
+      {vitalsOpen && phase === 'playing' && (
+        <VitalsMonitorModal
+          players={playersRef.current}
+          onClose={() => setVitalsOpen(false)}
+        />
+      )}
+
+      {/* Lightweight Toast in Lobby / Menu */}
+      {forensicToast && phase !== 'playing' && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-[#0c1320]/95 border border-[#d4a353]/60 text-xs font-bold text-[#f3d082] shadow-xl pointer-events-none">
+          {forensicToast}
+        </div>
       )}
     </div>
   );

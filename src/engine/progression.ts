@@ -1,4 +1,13 @@
-import type { HatId, MatchXpReward, PetId, VisorId } from '../types/game';
+import type {
+  FinisherId,
+  HatId,
+  MatchXpReward,
+  OutfitId,
+  PetId,
+  TrailId,
+  VisorId,
+  WeaponSkinId,
+} from '../types/game';
 
 const PROFILE_STORAGE_KEY = 'whoru_farfx_profile_v1';
 
@@ -21,6 +30,7 @@ export interface CosmeticOption<T extends string> {
 export interface PlayerProfile {
   xp: number;
   coins: number;
+  trophies: number;
   matchesPlayed: number;
   wins: number;
   kills: number;
@@ -29,6 +39,10 @@ export interface PlayerProfile {
   hatId: HatId;
   visorId: VisorId;
   petId: PetId;
+  trailId: TrailId;
+  outfitId: OutfitId;
+  weaponSkinId: WeaponSkinId;
+  finisherId: FinisherId;
   ownedItems: string[];
 }
 
@@ -84,9 +98,42 @@ export const PET_OPTIONS: CosmeticOption<PetId>[] = [
   { id: 'mini_kraken', nameEn: 'Baby Kraken', nameUr: 'Chhota Kraken', unlockLevel: 6, price: 350 },
 ];
 
+export const TRAIL_OPTIONS: CosmeticOption<TrailId>[] = [
+  { id: 'none', nameEn: 'No Trail', nameUr: 'Koi Trail Nahi', unlockLevel: 1, price: 0 },
+  { id: 'golden_sparkles', nameEn: 'Golden Sparkles', nameUr: 'Sunehri Chamak', unlockLevel: 1, price: 75 },
+  { id: 'sea_bubbles', nameEn: 'Sea Bubbles', nameUr: 'Samandari Bulbulay', unlockLevel: 2, price: 110 },
+  { id: 'shadow_smoke', nameEn: 'Shadow Smoke', nameUr: 'Kaala Dhuwan', unlockLevel: 3, price: 160 },
+  { id: 'emerald_mist', nameEn: 'Ghost Mist', nameUr: 'Bhoot Dhund', unlockLevel: 4, price: 200 },
+  { id: 'storm_lightning', nameEn: 'Storm Sparks', nameUr: 'Toofani Bijli', unlockLevel: 5, price: 260 },
+];
+
+export const OUTFIT_OPTIONS: CosmeticOption<OutfitId>[] = [
+  { id: 'standard', nameEn: 'Crew Tunic', nameUr: 'Aam Libas', unlockLevel: 1, price: 0 },
+  { id: 'admiral_coat', nameEn: 'Admiral Coat', nameUr: 'Admiral Coat', unlockLevel: 2, price: 120 },
+  { id: 'shadow_ninja', nameEn: 'Shadow Ninja', nameUr: 'Khufiya Ninja', unlockLevel: 3, price: 180 },
+  { id: 'deep_diver', nameEn: 'Deep Diver Suit', nameUr: 'Ghota-Khor Suit', unlockLevel: 4, price: 220 },
+  { id: 'royal_pharaoh', nameEn: 'Royal Pharaoh', nameUr: 'Shahi Firaun', unlockLevel: 5, price: 280 },
+  { id: 'cyber_pirate', nameEn: 'Cyber Pirate', nameUr: 'Cyber Qazzaq', unlockLevel: 6, price: 340 },
+];
+
+export const WEAPON_SKIN_OPTIONS: CosmeticOption<WeaponSkinId>[] = [
+  { id: 'classic_steel', nameEn: 'Classic Steel', nameUr: 'Aam Steel', unlockLevel: 1, price: 0 },
+  { id: 'golden_cutlass', nameEn: 'Golden Cutlass', nameUr: 'Sunehri Talwar', unlockLevel: 2, price: 95 },
+  { id: 'kraken_fang', nameEn: 'Kraken Fang', nameUr: 'Kraken Dant', unlockLevel: 4, price: 185 },
+  { id: 'frost_blade', nameEn: 'Frost Blade', nameUr: 'Barfeela Chaku', unlockLevel: 5, price: 225 },
+  { id: 'solar_wrench', nameEn: 'Solar Edge', nameUr: 'Aatish Blade', unlockLevel: 6, price: 280 },
+];
+
+export const FINISHER_OPTIONS: CosmeticOption<FinisherId>[] = [
+  { id: 'cutlass', nameEn: 'Swift Cutlass', nameUr: 'Tez Talwar', unlockLevel: 1, price: 0 },
+  { id: 'anchor', nameEn: 'Anchor Slam', nameUr: 'Langar Zarb', unlockLevel: 2, price: 130 },
+  { id: 'lantern', nameEn: 'Lantern Blaze', nameUr: 'Lalten Aag', unlockLevel: 4, price: 190 },
+];
+
 export const DEFAULT_PROFILE: PlayerProfile = {
   xp: 0,
-  coins: 120,
+  coins: 160,
+  trophies: 120,
   matchesPlayed: 0,
   wins: 0,
   kills: 0,
@@ -95,10 +142,14 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   hatId: 'captain_cap',
   visorId: 'standard',
   petId: 'none',
+  trailId: 'none',
+  outfitId: 'standard',
+  weaponSkinId: 'classic_steel',
+  finisherId: 'cutlass',
   ownedItems: [],
 };
 
-export type CosmeticKind = 'skin' | 'hat' | 'visor' | 'pet';
+export type CosmeticKind = 'skin' | 'hat' | 'visor' | 'pet' | 'trail' | 'outfit' | 'weapon' | 'finisher';
 
 export function makeItemKey(kind: CosmeticKind, id: string): string {
   return `${kind}:${id.toLowerCase()}`;
@@ -178,7 +229,12 @@ export function loadPlayerProfile(): PlayerProfile {
         ...DEFAULT_PROFILE,
         ...parsed,
         coins: Number.isFinite(parsed.coins) ? Math.max(0, Math.floor(parsed.coins!)) : DEFAULT_PROFILE.coins,
+        trophies: Number.isFinite(parsed.trophies) ? Math.max(0, Math.floor(parsed.trophies!)) : DEFAULT_PROFILE.trophies,
         petId: parsed.petId || 'none',
+        trailId: parsed.trailId || 'none',
+        outfitId: parsed.outfitId || 'standard',
+        weaponSkinId: parsed.weaponSkinId || 'classic_steel',
+        finisherId: parsed.finisherId || 'cutlass',
         ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : [],
       };
     }
@@ -204,12 +260,15 @@ export function awardMatchXp(
     tasksCompleted: number;
     killsEarned: number;
     isMultiplayer: boolean;
+    cursedArtifactBonus?: boolean;
+    isRanked?: boolean;
   },
 ): { updatedProfile: PlayerProfile; reward: MatchXpReward } {
   const breakdown: Array<{ labelEn: string; labelUr: string; amount: number }> = [
     { labelEn: 'Voyage Completed', labelUr: 'Safar Mukammal', amount: 45 },
   ];
   let coinsEarned = 35;
+  let trophiesEarned = params.won ? 28 : params.isRanked ? -8 : 6;
 
   if (params.won) {
     breakdown.push({ labelEn: 'Victory Bonus', labelUr: 'Jeet ka Inam', amount: 85 });
@@ -218,6 +277,7 @@ export function awardMatchXp(
   if (params.aliveAtEnd) {
     breakdown.push({ labelEn: 'Survived Match', labelUr: 'Zinda Bachne ka Inam', amount: 25 });
     coinsEarned += 20;
+    trophiesEarned += 4;
   }
   if (params.tasksCompleted > 0) {
     breakdown.push({
@@ -226,6 +286,7 @@ export function awardMatchXp(
       amount: params.tasksCompleted * 20,
     });
     coinsEarned += params.tasksCompleted * 15;
+    trophiesEarned += params.tasksCompleted * 2;
   }
   if (params.killsEarned > 0) {
     breakdown.push({
@@ -234,10 +295,15 @@ export function awardMatchXp(
       amount: params.killsEarned * 35,
     });
     coinsEarned += params.killsEarned * 25;
+    trophiesEarned += params.killsEarned * 5;
   }
   if (params.isMultiplayer) {
     breakdown.push({ labelEn: 'Multiplayer Bonus', labelUr: 'Multiplayer Bonus', amount: 30 });
     coinsEarned += 40;
+  }
+  if (params.cursedArtifactBonus) {
+    breakdown.push({ labelEn: 'Cursed Artifact Bonus', labelUr: 'Shahi Artifact Bonus', amount: 60 });
+    coinsEarned += 90;
   }
 
   const totalEarned = breakdown.reduce((sum, item) => sum + item.amount, 0);
@@ -260,12 +326,25 @@ export function awardMatchXp(
     PET_OPTIONS.forEach((p) => {
       if (p.unlockLevel > oldLevel && p.unlockLevel <= newLevel) newlyUnlockedNames.push(p.nameEn);
     });
+    TRAIL_OPTIONS.forEach((t) => {
+      if (t.unlockLevel > oldLevel && t.unlockLevel <= newLevel) newlyUnlockedNames.push(t.nameEn);
+    });
+    OUTFIT_OPTIONS.forEach((o) => {
+      if (o.unlockLevel > oldLevel && o.unlockLevel <= newLevel) newlyUnlockedNames.push(o.nameEn);
+    });
+    WEAPON_SKIN_OPTIONS.forEach((w) => {
+      if (w.unlockLevel > oldLevel && w.unlockLevel <= newLevel) newlyUnlockedNames.push(w.nameEn);
+    });
+    FINISHER_OPTIONS.forEach((f) => {
+      if (f.unlockLevel > oldLevel && f.unlockLevel <= newLevel) newlyUnlockedNames.push(f.nameEn);
+    });
   }
 
   const updatedProfile: PlayerProfile = {
     ...current,
     xp: newXp,
     coins: (current.coins || 0) + coinsEarned,
+    trophies: Math.max(0, (current.trophies || 0) + trophiesEarned),
     matchesPlayed: current.matchesPlayed + 1,
     wins: current.wins + (params.won ? 1 : 0),
     kills: current.kills + params.killsEarned,
@@ -278,6 +357,7 @@ export function awardMatchXp(
     reward: {
       totalEarned,
       coinsEarned,
+      trophiesEarned,
       oldXp,
       newXp,
       oldLevel,

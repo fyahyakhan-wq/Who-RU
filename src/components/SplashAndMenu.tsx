@@ -52,15 +52,27 @@ import { useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { formatBytesToMb, useUpdateChecker } from '../hooks/useUpdateChecker';
 import {
+  FINISHER_OPTIONS,
   HAT_OPTIONS,
+  OUTFIT_OPTIONS,
   PET_OPTIONS,
   SKIN_COLOR_OPTIONS,
+  TRAIL_OPTIONS,
   VISOR_OPTIONS,
+  WEAPON_SKIN_OPTIONS,
   getLevelInfo,
   isCosmeticUnlocked,
   type CosmeticKind,
   type PlayerProfile,
 } from '../engine/progression';
+import type { GameMode, LobbyTheme, TimeOfDay, WeatherMode } from '../types/game';
+import {
+  JUKEBOX_TRACKS,
+  buildQrMatrix,
+  makeRoomShareUrl,
+  type ReconnectRoomInfo,
+} from '../engine/metaSystems';
+import type { MetaHubTab } from './MetaPanels';
 import { MAP_LIST, getMapDefinition } from '../engine/shipLayout';
 import { CharacterPreview3D } from './CharacterPreview3D';
 import { MapPreviewMiniSvg, MapPreviewShowcase } from './MapPreviewCard';
@@ -129,6 +141,17 @@ interface SplashAndMenuProps {
   speakingIds: string[];
   voiceError: string | null;
   onToggleMic: () => void;
+  // v1.4.0 Meta & Hub props
+  onOpenMetaHub?: (tab: MetaHubTab) => void;
+  lobbyTheme?: LobbyTheme;
+  onChangeLobbyTheme?: (theme: LobbyTheme) => void;
+  onOpenLobbyMiniGame?: () => void;
+  onCycleJukebox?: () => void;
+  onTriggerLobbyEmote?: (emote: 'wave' | 'laugh' | 'salute' | 'dance' | 'sus') => void;
+  reconnectRoom?: ReconnectRoomInfo | null;
+  onReconnectRoom?: () => void;
+  onDismissReconnect?: () => void;
+  hasDailyReward?: boolean;
 }
 
 export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
@@ -187,6 +210,16 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   speakingIds,
   voiceError,
   onToggleMic,
+  onOpenMetaHub,
+  lobbyTheme = 'royal_gold',
+  onChangeLobbyTheme,
+  onOpenLobbyMiniGame,
+  onCycleJukebox,
+  onTriggerLobbyEmote,
+  reconnectRoom,
+  onReconnectRoom,
+  onDismissReconnect,
+  hasDailyReward,
 }) => {
   const t = useT(settings.language);
   const updater = useUpdateChecker();
@@ -199,6 +232,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [spDiff, setSpDiff] = useState<'casual' | 'smart' | 'ruthless'>('smart');
   const [spRolePref, setSpRolePref] = useState<'random' | 'crewmate' | 'imposter'>('random');
   const [spSpecificRole, setSpSpecificRole] = useState<'random' | RoleId>('random');
+  const [spGameMode, setSpGameMode] = useState<GameMode>('classic');
+  const [spWeather, setSpWeather] = useState<WeatherMode>('clear');
+  const [spTimeOfDay, setSpTimeOfDay] = useState<TimeOfDay>('day');
+  const [spAnonVotes, setSpAnonVotes] = useState(false);
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
@@ -210,6 +247,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [wardrobeToast, setWardrobeToast] = useState<string | null>(null);
   const [lobbyHostPanelOpen, setLobbyHostPanelOpen] = useState(false);
   const [lobbyChatOpen, setLobbyChatOpen] = useState(false);
+  const [lobbyQrOpen, setLobbyQrOpen] = useState(false);
 
   const flashWardrobeToast = (msg: string) => {
     setWardrobeToast(msg);
@@ -550,6 +588,38 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 </span>
               </button>
             </nav>
+
+            {/* v1.4.0 Hub Bar: Daily, Quests, Chests, Battle Pass, Ranked, Clan, Guide */}
+            {onOpenMetaHub && (
+              <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                {(
+                  [
+                    { id: 'daily', label: 'Daily', dot: hasDailyReward },
+                    { id: 'quests', label: 'Quests' },
+                    { id: 'chests', label: 'Chests' },
+                    { id: 'pass', label: 'Pass' },
+                    { id: 'ranked', label: 'Ranked' },
+                    { id: 'social', label: 'Clan' },
+                    { id: 'tutorial', label: 'Guide' },
+                  ] as Array<{ id: MetaHubTab; label: string; dot?: boolean }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      onOpenMetaHub(item.id);
+                    }}
+                    className="relative px-2.5 py-1.5 rounded-lg bg-[#070b12]/80 border border-[#d4a353]/35 text-[11px] font-bold text-[#f4efe6] hover:border-[#d4a353] hover:bg-[#141e30]"
+                  >
+                    {item.label}
+                    {item.dot && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Crewmate & Imposter Roles Preview */}
             <div className="pt-2 w-full flex flex-col items-center drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
@@ -996,6 +1066,128 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Animated Trails & Auras (#30) */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-sky-200">
+                  {settings.language === 'ur' ? 'Trails aur Auras' : 'Animated Trails & Auras'}
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {TRAIL_OPTIONS.map((tr) => {
+                    const unlocked = isCosmeticUnlocked(profile, 'trail', tr.id, tr.unlockLevel, tr.price);
+                    const active = profile.trailId === tr.id;
+                    return (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => handleCosmeticPress('trail', tr.id, tr.price, tr.unlockLevel)}
+                        className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1 ${
+                          active
+                            ? 'bg-[#d4a353]/25 border-[#d4a353] text-white'
+                            : 'bg-[#070b12] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">{settings.language === 'ur' ? tr.nameUr : tr.nameEn}</span>
+                        {!unlocked ? (
+                          <span className="text-[10px] text-amber-300 flex items-center gap-0.5">
+                            <Coins className="w-2.5 h-2.5" />
+                            {tr.price}
+                          </span>
+                        ) : active ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Full Costumes / Outfits (#31) */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-emerald-200">
+                  {settings.language === 'ur' ? 'Mukammal Costumes / Outfits' : 'Full Costumes & Outfits'}
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {OUTFIT_OPTIONS.map((of) => {
+                    const unlocked = isCosmeticUnlocked(profile, 'outfit', of.id, of.unlockLevel, of.price);
+                    const active = profile.outfitId === of.id;
+                    return (
+                      <button
+                        key={of.id}
+                        type="button"
+                        onClick={() => handleCosmeticPress('outfit', of.id, of.price, of.unlockLevel)}
+                        className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1 ${
+                          active
+                            ? 'bg-[#d4a353]/25 border-[#d4a353] text-white'
+                            : 'bg-[#070b12] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">{settings.language === 'ur' ? of.nameUr : of.nameEn}</span>
+                        {!unlocked ? (
+                          <span className="text-[10px] text-amber-300 flex items-center gap-0.5">
+                            <Coins className="w-2.5 h-2.5" />
+                            {of.price}
+                          </span>
+                        ) : active ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Weapon / Tool Skins (#32) & Kill Finishers (#9) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-rose-200">
+                    {settings.language === 'ur' ? 'Weapon Skins' : 'Weapon / Tool Skins'}
+                  </label>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {WEAPON_SKIN_OPTIONS.map((ws) => {
+                      const unlocked = isCosmeticUnlocked(profile, 'weapon', ws.id, ws.unlockLevel, ws.price);
+                      const active = profile.weaponSkinId === ws.id;
+                      return (
+                        <button
+                          key={ws.id}
+                          type="button"
+                          onClick={() => handleCosmeticPress('weapon', ws.id, ws.price, ws.unlockLevel)}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${
+                            active ? 'bg-[#d4a353]/25 border-[#d4a353] text-white' : 'bg-[#070b12] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          <span>{settings.language === 'ur' ? ws.nameUr : ws.nameEn}</span>
+                          {!unlocked ? <span className="text-[10px] text-amber-300">{ws.price}</span> : active ? <Check className="w-3 h-3 text-emerald-400" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-fuchsia-200">
+                    {settings.language === 'ur' ? 'Kill Finisher Style' : 'Kill Finisher Style'}
+                  </label>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {FINISHER_OPTIONS.map((fn) => {
+                      const unlocked = isCosmeticUnlocked(profile, 'finisher', fn.id, fn.unlockLevel, fn.price);
+                      const active = profile.finisherId === fn.id;
+                      return (
+                        <button
+                          key={fn.id}
+                          type="button"
+                          onClick={() => handleCosmeticPress('finisher', fn.id, fn.price, fn.unlockLevel)}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${
+                            active ? 'bg-[#d4a353]/25 border-[#d4a353] text-white' : 'bg-[#070b12] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          <span>{settings.language === 'ur' ? fn.nameUr : fn.nameEn}</span>
+                          {!unlocked ? <span className="text-[10px] text-amber-300">{fn.price}</span> : active ? <Check className="w-3 h-3 text-emerald-400" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1214,6 +1406,49 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   ))}
                 </div>
               </div>
+              {/* v1.4.0 Match Mode, Weather, Time of Day & Anonymous Votes */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <select
+                  value={spGameMode}
+                  onChange={(e) => setSpGameMode(e.target.value as GameMode)}
+                  className="px-2.5 py-2 rounded-lg bg-[#070b12] border border-white/15 text-xs text-white"
+                >
+                  <option value="classic">Classic Mode</option>
+                  <option value="hide_and_seek">Hide & Seek</option>
+                  <option value="infection">Zombie Infection</option>
+                  <option value="ranked">Ranked Mode</option>
+                </select>
+                <select
+                  value={spWeather}
+                  onChange={(e) => setSpWeather(e.target.value as WeatherMode)}
+                  className="px-2.5 py-2 rounded-lg bg-[#070b12] border border-white/15 text-xs text-white"
+                >
+                  <option value="clear">Clear Sky</option>
+                  <option value="rain">Rain</option>
+                  <option value="storm">Storm + Lightning</option>
+                  <option value="fog">Heavy Fog</option>
+                </select>
+                <select
+                  value={spTimeOfDay}
+                  onChange={(e) => setSpTimeOfDay(e.target.value as TimeOfDay)}
+                  className="px-2.5 py-2 rounded-lg bg-[#070b12] border border-white/15 text-xs text-white"
+                >
+                  <option value="day">Daylight</option>
+                  <option value="sunset">Sunset</option>
+                  <option value="night">Midnight</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setSpAnonVotes((v) => !v)}
+                  className={`px-2 py-2 rounded-lg border text-[11px] font-bold ${
+                    spAnonVotes
+                      ? 'bg-[#d4a353]/25 border-[#d4a353] text-white'
+                      : 'bg-[#070b12] border-white/15 text-slate-300'
+                  }`}
+                >
+                  Anon Votes: {spAnonVotes ? 'ON' : 'OFF'}
+                </button>
+              </div>
             </div>
 
             <button
@@ -1221,7 +1456,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 clickSfx();
                 onStartSingleplayer({
                   mode: 'singleplayer',
+                  gameMode: spGameMode,
                   mapId: selectedMapId,
+                  weatherMode: spWeather,
+                  timeOfDay: spTimeOfDay,
+                  anonymousVotes: spAnonVotes,
                   totalPlayers: spPlayers,
                   imposterCount: spImposters,
                   botDifficulty: spDiff,
@@ -1251,6 +1490,30 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 {t.back}
               </button>
             </div>
+
+            {reconnectRoom && onReconnectRoom && (
+              <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-amber-200 font-semibold">
+                  Previous room found: <strong>{reconnectRoom.code}</strong> ({reconnectRoom.mode.toUpperCase()})
+                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onReconnectRoom}
+                    className="px-3 py-1 rounded bg-[#d4a353] text-[#070b12] font-bold"
+                  >
+                    Reconnect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissReconnect}
+                    className="px-2 py-1 rounded border border-white/20 text-slate-300"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">{t.yourName}</label>
@@ -1766,15 +2029,91 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    clickSfx();
-                    onLeaveRoom();
-                  }}
-                  className="text-xs text-rose-300 hover:text-rose-200 px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-rose-950/40"
+                  onClick={() => setLobbyQrOpen((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#121a2a] border border-sky-500/40 text-xs font-bold text-sky-200"
                 >
-                  {t.leaveRoom}
+                  QR/Share
                 </button>
+                {onOpenLobbyMiniGame && (
+                  <button
+                    type="button"
+                    onClick={onOpenLobbyMiniGame}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#121a2a] border border-amber-500/40 text-xs font-bold text-amber-200"
+                  >
+                    Mini-Game
+                  </button>
+                )}
+                {onCycleJukebox && (
+                  <button
+                    type="button"
+                    onClick={onCycleJukebox}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#121a2a] border border-purple-500/40 text-xs font-bold text-purple-200"
+                  >
+                    ♪ {JUKEBOX_TRACKS[settings.jukeboxTrack ?? 0]?.nameEn || 'Music'}
+                  </button>
+                )}
+                {onChangeLobbyTheme && (
+                  <select
+                    value={lobbyTheme}
+                    onChange={(e) => onChangeLobbyTheme(e.target.value as LobbyTheme)}
+                    className="px-2 py-1.5 rounded-lg bg-[#121a2a] border border-white/20 text-xs text-white"
+                  >
+                    <option value="royal_gold">Royal Gold</option>
+                    <option value="pirate_tavern">Pirate Tavern</option>
+                    <option value="winter_snow">Winter Snow</option>
+                    <option value="halloween">Halloween</option>
+                  </select>
+                )}
+                {onTriggerLobbyEmote && (
+                  <button
+                    type="button"
+                    onClick={() => onTriggerLobbyEmote('dance')}
+                    className="px-2 py-1.5 rounded-lg bg-[#121a2a] border border-white/20 text-xs"
+                    title="Emote Dance"
+                  >
+                    💃
+                  </button>
+                )}
               </div>
+              {lobbyQrOpen && lobbyCode && (
+                <div className="w-full pt-2 mt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="p-1.5 bg-white rounded-lg grid grid-cols-[repeat(15,minmax(0,1fr))] gap-0 w-24 h-24">
+                      {buildQrMatrix(makeRoomShareUrl(lobbyCode), 15).flatMap((row, r) =>
+                        row.map((cell, c) => (
+                          <span
+                            key={`${r}-${c}`}
+                            className={cell ? 'bg-black' : 'bg-white'}
+                          />
+                        )),
+                      )}
+                    </div>
+                    <div className="space-y-1 text-xs">
+                      <p className="font-bold text-white">Share Room Invite</p>
+                      <p className="text-[11px] text-slate-300 max-w-xs truncate">
+                        {makeRoomShareUrl(lobbyCode)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(makeRoomShareUrl(lobbyCode))}
+                        className="px-2.5 py-1 rounded bg-[#d4a353] text-[#070b12] font-bold text-[11px]"
+                      >
+                        {copiedText === makeRoomShareUrl(lobbyCode) ? 'Link Copied!' : 'Copy Invite Link'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  clickSfx();
+                  onLeaveRoom();
+                }}
+                className="text-xs text-rose-300 hover:text-rose-200 px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-rose-950/40"
+              >
+                {t.leaveRoom}
+              </button>
             </div>
 
             {voiceError && (
@@ -2173,6 +2512,53 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 >
                   {t.touchControls}: {settings.touchControls ? 'ON' : 'OFF'}
                 </button>
+
+                <button
+                  onClick={() => {
+                    clickSfx();
+                    onUpdateSettings({ proximityVoice: !settings.proximityVoice });
+                  }}
+                  className={`w-full py-2.5 px-3 rounded-lg border text-xs font-semibold ${
+                    settings.proximityVoice
+                      ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                      : 'bg-[#070b12] border-white/10 text-slate-400'
+                  }`}
+                >
+                  Proximity 3D Voice Chat: {settings.proximityVoice ? 'ON' : 'OFF'}
+                </button>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="flex justify-between text-[11px] text-slate-300 mb-1">
+                      <span>Joystick Size</span>
+                      <span className="text-[#d4a353]">{Math.round((settings.touchScale ?? 1) * 100)}%</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.4}
+                      step={0.05}
+                      value={settings.touchScale ?? 1}
+                      onChange={(e) => onUpdateSettings({ touchScale: Number(e.target.value) })}
+                      className="w-full accent-[#d4a353]"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex justify-between text-[11px] text-slate-300 mb-1">
+                      <span>Joystick Height</span>
+                      <span className="text-[#d4a353]">{settings.touchOffsetY ?? 0}px</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={90}
+                      step={5}
+                      value={settings.touchOffsetY ?? 0}
+                      onChange={(e) => onUpdateSettings({ touchOffsetY: Number(e.target.value) })}
+                      className="w-full accent-[#d4a353]"
+                    />
+                  </div>
+                </div>
 
                 <button
                   onClick={() => {

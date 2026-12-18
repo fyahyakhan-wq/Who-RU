@@ -5,11 +5,14 @@ import type {
   DeadBody,
   GameSettings,
   LobbyPlayer,
+  LobbyTheme,
   MapId,
   PetId,
   PlayerState,
   SabotageState,
   ShipTask,
+  TimeOfDay,
+  WeatherMode,
 } from '../types/game';
 import { createShipTextures } from '../engine/textures';
 import { buildShipWorld, type ShipWorldHandles } from '../engine/shipBuilder';
@@ -41,6 +44,9 @@ export interface NearbyPrompt {
 export interface ShipViewportProps {
   mode: ViewportMode;
   mapId: MapId;
+  weatherMode?: WeatherMode;
+  timeOfDay?: TimeOfDay;
+  lobbyTheme?: LobbyTheme;
   settings: GameSettings;
   playersRef: React.MutableRefObject<PlayerState[]>;
   bodiesRef: React.MutableRefObject<DeadBody[]>;
@@ -56,6 +62,9 @@ export interface ShipViewportProps {
   onActionKey?: (key: 'E' | 'F' | 'R' | 'Q' | 'V' | 'Tab') => void;
   onPauseToggle?: () => void;
   onOpenLobbyWardrobe?: () => void;
+  onOpenLobbyMiniGame?: () => void;
+  onLobbyBellRing?: () => void;
+  onCycleJukebox?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
   triggerKnifeSwingRef?: React.MutableRefObject<(() => void) | null>;
   mobileMoveRef?: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
@@ -68,6 +77,9 @@ export interface ShipViewportProps {
 export const ShipViewport: React.FC<ShipViewportProps> = ({
   mode,
   mapId,
+  weatherMode = 'clear',
+  timeOfDay = 'day',
+  lobbyTheme = 'royal_gold',
   settings,
   playersRef,
   bodiesRef,
@@ -83,6 +95,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   onActionKey,
   onPauseToggle,
   onOpenLobbyWardrobe,
+  onOpenLobbyMiniGame,
+  onLobbyBellRing,
+  onCycleJukebox,
   onPointerLockChange,
   triggerKnifeSwingRef,
   mobileMoveRef,
@@ -97,6 +112,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   modeRef.current = mode;
   const mapIdRef = useRef<MapId>(mapId);
   mapIdRef.current = mapId;
+  const weatherRef = useRef<WeatherMode>(weatherMode);
+  weatherRef.current = weatherMode;
+  const timeOfDayRef = useRef<TimeOfDay>(timeOfDay);
+  timeOfDayRef.current = timeOfDay;
+  const lobbyThemeRef = useRef<LobbyTheme>(lobbyTheme);
+  lobbyThemeRef.current = lobbyTheme;
+  const applyLobbyThemeRef = useRef<((theme: LobbyTheme) => void) | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const localIdRef = useRef(localPlayerId);
@@ -119,6 +141,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onActionKey,
     onPauseToggle,
     onOpenLobbyWardrobe,
+    onOpenLobbyMiniGame,
+    onLobbyBellRing,
+    onCycleJukebox,
     onPointerLockChange,
     onLobbyLocalMove,
   });
@@ -130,6 +155,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onActionKey,
     onPauseToggle,
     onOpenLobbyWardrobe,
+    onOpenLobbyMiniGame,
+    onLobbyBellRing,
+    onCycleJukebox,
     onPointerLockChange,
     onLobbyLocalMove,
   };
@@ -145,7 +173,11 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
   useEffect(() => {
     rebuildMapWorldRef.current?.(mapId);
-  }, [mapId]);
+  }, [mapId, weatherMode, timeOfDay]);
+
+  useEffect(() => {
+    applyLobbyThemeRef.current?.(lobbyTheme);
+  }, [lobbyTheme]);
 
   useEffect(() => {
     applyQualityRef.current?.();
@@ -246,11 +278,14 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       !isSoftwareGl && settingsRef.current.shadows,
       mapIdRef.current,
       isMobileGpu,
+      weatherRef.current,
+      timeOfDayRef.current,
     );
 
-    const lobbyRoomWorld = buildLobbyRoomWorld();
+    const lobbyRoomWorld = buildLobbyRoomWorld(lobbyThemeRef.current);
     lobbyRoomWorld.group.visible = false;
     scene.add(lobbyRoomWorld.group);
+    applyLobbyThemeRef.current = (t: LobbyTheme) => lobbyRoomWorld.setTheme(t);
 
     // First-Person ViewModel (Officer Sleeves + Gloved Hands + Knife / Fuel Can / Wrench)
     const viewModel = new THREE.Group();
@@ -397,6 +432,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         !isSoftwareGl && settingsRef.current.shadows,
         nextMapId,
         isMobileGpu,
+        weatherRef.current,
+        timeOfDayRef.current,
       );
     };
 
@@ -445,9 +482,22 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             lobbyLocalPos.x - lobbyRoomWorld.wardrobeStation.x,
             lobbyLocalPos.z - lobbyRoomWorld.wardrobeStation.z,
           );
-          if (distWard < 3.0) {
-            callbacksRef.current.onOpenLobbyWardrobe?.();
-          }
+          const distMini = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.minigameStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.minigameStation.z,
+          );
+          const distBell = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.bellStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.bellStation.z,
+          );
+          const distJuke = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.jukeboxStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.jukeboxStation.z,
+          );
+          if (distWard < 3.0) callbacksRef.current.onOpenLobbyWardrobe?.();
+          else if (distMini < 2.6) callbacksRef.current.onOpenLobbyMiniGame?.();
+          else if (distJuke < 2.6) callbacksRef.current.onCycleJukebox?.();
+          else if (distBell < 2.4) callbacksRef.current.onLobbyBellRing?.();
         }
         return;
       }
@@ -920,7 +970,19 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             lobbyLocalPos.x - lobbyRoomWorld.wardrobeStation.x,
             lobbyLocalPos.z - lobbyRoomWorld.wardrobeStation.z,
           );
-          callbacksRef.current.onNearbyChange?.(
+          const distMini = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.minigameStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.minigameStation.z,
+          );
+          const distBell = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.bellStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.bellStation.z,
+          );
+          const distJuke = Math.hypot(
+            lobbyLocalPos.x - lobbyRoomWorld.jukeboxStation.x,
+            lobbyLocalPos.z - lobbyRoomWorld.jukeboxStation.z,
+          );
+          const prompt: NearbyPrompt | null =
             distWard < 3.0
               ? {
                   kind: 'task',
@@ -928,7 +990,30 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
                   labelUr: '[E] Wardrobe Kholein (Skins & Pets)',
                   targetId: 'lobby_wardrobe',
                 }
-              : null,
+              : distMini < 2.6
+                ? {
+                    kind: 'task',
+                    labelEn: '[E] Play Cabin Mini-Games (+Coins)',
+                    labelUr: '[E] Cabin Mini-Game Khelein (+Coins)',
+                    targetId: 'lobby_minigame',
+                  }
+                : distJuke < 2.6
+                  ? {
+                      kind: 'task',
+                      labelEn: '[E] Switch Jukebox Music Track',
+                      labelUr: '[E] Jukebox Music Badlein',
+                      targetId: 'lobby_jukebox',
+                    }
+                  : distBell < 2.4
+                    ? {
+                        kind: 'bell',
+                        labelEn: '[E] Ring Captain Bell',
+                        labelUr: '[E] Captain Ghanti Bajayein',
+                        targetId: 'lobby_bell',
+                      }
+                    : null;
+          callbacksRef.current.onNearbyChange?.(
+            prompt,
             "Captain's Cabin",
             'Captain ka Kamra',
           );
@@ -939,6 +1024,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           elapsed,
           sab.active === 'lights',
           sab.active === 'engine' || sab.active === 'hull',
+          sab.active === 'kraken',
         );
         syncEntities(elapsed);
       }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MapId } from '../types/game';
+import type { MapId, TimeOfDay, WeatherMode } from '../types/game';
 import type { ShipTextures } from './textures';
 import { getMapDefinition } from './shipLayout';
 
@@ -12,7 +12,12 @@ export interface ShipWorldHandles {
   alarmLights: THREE.PointLight[];
   taskBeacons: Map<string, THREE.Mesh>;
   bellMesh: THREE.Group;
-  update: (time: number, lightsSabotaged: boolean, criticalSabotage: boolean) => void;
+  update: (
+    time: number,
+    lightsSabotaged: boolean,
+    criticalSabotage: boolean,
+    krakenActive?: boolean,
+  ) => void;
   dispose: () => void;
 }
 
@@ -22,6 +27,8 @@ export function buildShipWorld(
   shadowsEnabled: boolean,
   mapId: MapId = 'sovereign',
   isMobile = false,
+  weatherMode: WeatherMode = 'clear',
+  timeOfDay: TimeOfDay = 'day',
 ): ShipWorldHandles {
   const mapDef = getMapDefinition(mapId);
   const worldRoot = new THREE.Group();
@@ -953,6 +960,83 @@ export function buildShipWorld(
     shipGroup.add(ventGroup);
   });
 
+  // Day / Sunset / Night Cycle Sky & Fog
+  const baseSky =
+    timeOfDay === 'night'
+      ? 0x050b18
+      : timeOfDay === 'sunset'
+        ? 0x9a4b2c
+        : mapDef.skyColor;
+  const baseFog =
+    timeOfDay === 'night'
+      ? 0x081326
+      : timeOfDay === 'sunset'
+        ? 0xc46b45
+        : mapDef.fogColor;
+  const fogDensity =
+    weatherMode === 'fog'
+      ? 0.022
+      : weatherMode === 'storm'
+        ? 0.011
+        : mapDef.fogDensity;
+  scene.background = new THREE.Color(baseSky);
+  scene.fog = new THREE.FogExp2(baseFog, fogDensity);
+
+  // Dynamic Rain / Storm Particles
+  let rainPoints: THREE.Points | null = null;
+  let lightningLight: THREE.DirectionalLight | null = null;
+  if (weatherMode === 'rain' || weatherMode === 'storm') {
+    const count = isMobile ? 260 : 520;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 60;
+      positions[i * 3 + 1] = Math.random() * 22;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 86;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const rainMat = new THREE.PointsMaterial({
+      color: 0xcbe9ff,
+      size: 0.16,
+      transparent: true,
+      opacity: weatherMode === 'storm' ? 0.72 : 0.45,
+    });
+    rainPoints = new THREE.Points(rainGeo, rainMat);
+    worldRoot.add(rainPoints);
+    if (weatherMode === 'storm') {
+      lightningLight = new THREE.DirectionalLight(0xe0f2fe, 0);
+      lightningLight.position.set(18, 40, -15);
+      worldRoot.add(lightningLight);
+    }
+  }
+
+  // Kraken Attack Giant 3D Tentacles
+  const krakenGroup = new THREE.Group();
+  const krakenMat = new THREE.MeshStandardMaterial({
+    color: 0x0f766e,
+    emissive: 0x064e3b,
+    emissiveIntensity: 0.4,
+    roughness: 0.42,
+    metalness: 0.12,
+  });
+  const tentacleCoords: Array<[number, number]> = [
+    [-26, -24],
+    [26, -20],
+    [-26, 6],
+    [26, 12],
+    [-12, -44],
+    [12, -44],
+  ];
+  const tentacles: THREE.Mesh[] = [];
+  tentacleCoords.forEach(([tx, tz]) => {
+    const tMesh = new THREE.Mesh(new THREE.ConeGeometry(1.65, 16, 10), krakenMat);
+    tMesh.position.set(tx, -12, tz);
+    krakenGroup.add(tMesh);
+    tentacles.push(tMesh);
+  });
+  krakenGroup.visible = false;
+  worldRoot.add(krakenGroup);
+
   return {
     worldRoot,
     shipGroup,
@@ -962,15 +1046,53 @@ export function buildShipWorld(
     alarmLights,
     taskBeacons,
     bellMesh,
-    update: (time: number, lightsSabotaged: boolean, criticalSabotage: boolean) => {
+    update: (
+      time: number,
+      lightsSabotaged: boolean,
+      criticalSabotage: boolean,
+      krakenActive = false,
+    ) => {
       oceanUniforms.uTime.value = time;
       textures.waterBump.offset.set(time * 0.025, time * 0.018);
 
-      const swayMult = mapId === 'submersible' ? 0.35 : mapId === 'galleon' ? 1.55 : 1.0;
+      const weatherSway = weatherMode === 'storm' ? 1.85 : weatherMode === 'rain' ? 1.25 : 1.0;
+      const swayMult =
+        (mapId === 'submersible' ? 0.35 : mapId === 'galleon' ? 1.55 : mapId === 'island' ? 0.15 : 1.0) *
+        weatherSway;
       const roll = Math.sin(time * 0.72) * 0.014 * swayMult;
       const pitch = Math.cos(time * 0.48) * 0.009 * swayMult;
       shipGroup.rotation.z = roll;
       shipGroup.rotation.x = pitch;
+
+      // Rain fall animation
+      if (rainPoints) {
+        const attr = rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < attr.count; i++) {
+          let ry = attr.getY(i) - 0.55;
+          if (ry < 0) ry = 22;
+          attr.setY(i, ry);
+        }
+        attr.needsUpdate = true;
+      }
+
+      if (lightningLight) {
+        const flash = Math.sin(time * 1.9) > 0.985 || Math.sin(time * 5.3) > 0.996;
+        lightningLight.intensity = flash ? 6.5 : 0;
+      }
+
+      // Kraken Tentacles rising during Kraken sabotage
+      krakenGroup.visible = krakenActive;
+      if (krakenActive) {
+        tentacles.forEach((tMesh, idx) => {
+          tMesh.position.y = THREE.MathUtils.lerp(
+            tMesh.position.y,
+            5.2 + Math.sin(time * 2.4 + idx) * 1.8,
+            0.08,
+          );
+          tMesh.rotation.z = Math.sin(time * 2.1 + idx * 1.2) * 0.32;
+          tMesh.rotation.x = Math.cos(time * 1.7 + idx) * 0.25;
+        });
+      }
 
       // Hanging chandeliers counter-sway realistically with ship roll!
       chandeliers.forEach((ch, i) => {
@@ -1018,12 +1140,13 @@ export function buildShipWorld(
       wakeMat.opacity = 0.28 + Math.sin(time * 2.4) * 0.14;
       bowWake.position.z = -45.5 + Math.sin(time * 2.2) * 0.65;
 
-      const targetIntensity = lightsSabotaged ? 2.2 : 26;
+      const timeDim = timeOfDay === 'night' ? 0.68 : timeOfDay === 'sunset' ? 0.85 : 1.0;
+      const targetIntensity = (lightsSabotaged ? 2.2 : 26) * timeDim;
       interiorLights.forEach((l) => {
         l.intensity = THREE.MathUtils.lerp(l.intensity, targetIntensity, 0.08);
       });
 
-      const alarmPulse = criticalSabotage ? Math.max(0, Math.sin(time * 7)) * 32 : 0;
+      const alarmPulse = criticalSabotage || krakenActive ? Math.max(0, Math.sin(time * 7)) * 32 : 0;
       alarmLights.forEach((al) => {
         al.intensity = alarmPulse;
       });

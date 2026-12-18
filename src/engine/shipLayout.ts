@@ -298,6 +298,10 @@ const SOVEREIGN_MAP: MapDefinition = {
       { id: 'fix_hull1', roomId: 'engine', x: -7, z: 24.5, fixed: false },
       { id: 'fix_hull2', roomId: 'engine', x: 7, z: 24.5, fixed: false },
     ],
+    kraken: [
+      { id: 'fix_kraken1', roomId: 'deck_bow', x: -12, z: -38.0, fixed: false },
+      { id: 'fix_kraken2', roomId: 'deck_bow', x: 12, z: -38.0, fixed: false },
+    ],
   },
   minimapOutlinePath: 'M -25 -36 L 0 -44 L 25 -36 L 25 34 L -25 34 Z',
   minimapRooms: [
@@ -493,6 +497,10 @@ const SUBMERSIBLE_MAP: MapDefinition = {
       { id: 'fix_hull1', roomId: 'engine', x: -6.2, z: 24.5, fixed: false },
       { id: 'fix_hull2', roomId: 'engine', x: 6.2, z: 24.5, fixed: false },
     ],
+    kraken: [
+      { id: 'fix_kraken1', roomId: 'engine', x: -6.2, z: 24.5, fixed: false },
+      { id: 'fix_kraken2', roomId: 'engine', x: 6.2, z: 24.5, fixed: false },
+    ],
   },
   minimapOutlinePath: 'M -10 -36 Q 0 -42 10 -36 L 19 -22 L 19 20 L 11 34 L -11 34 L -19 20 L -19 -22 Z',
   minimapRooms: [
@@ -667,6 +675,10 @@ const GALLEON_MAP: MapDefinition = {
       { id: 'fix_hull1', roomId: 'engine', x: -5.5, z: 24.0, fixed: false },
       { id: 'fix_hull2', roomId: 'engine', x: 5.5, z: 24.0, fixed: false },
     ],
+    kraken: [
+      { id: 'fix_kraken1', roomId: 'deck_bow', x: -12, z: -37.2, fixed: false },
+      { id: 'fix_kraken2', roomId: 'deck_bow', x: 12, z: -37.2, fixed: false },
+    ],
   },
   minimapOutlinePath: 'M -24 -35 L 0 -43 L 24 -35 L 24 32 L -24 32 Z',
   minimapRooms: [
@@ -680,13 +692,187 @@ const GALLEON_MAP: MapDefinition = {
   ],
 };
 
+const ISLAND_WALKABLE: ZoneBox[] = [
+  { id: 'saloon', nameEn: 'Harbor Tavern', nameUr: 'Bandar-gah Tavern', xMin: -10.0, xMax: 10.0, zMin: -11.0, zMax: 11.0, indoor: true },
+  { id: 'corridor', nameEn: 'Palm Boardwalk', nameUr: 'Khajoor Rasta', xMin: -3.8, xMax: 3.8, zMin: -23.0, zMax: -10.5, indoor: false },
+  { id: 'corridor', nameEn: 'Market Crosswalk', nameUr: 'Bazaar Rasta', xMin: -11.2, xMax: 11.2, zMin: -18.5, zMax: -14.0, indoor: false },
+  { id: 'bridge', nameEn: 'Cliff Lighthouse', nameUr: 'Roshni Minar', xMin: -8.0, xMax: 8.0, zMin: -35.0, zMax: -22.5, indoor: true },
+  { id: 'comms', nameEn: 'Signal Tower', nameUr: 'Ishara Tower', xMin: -19.8, xMax: -10.5, zMin: -22.5, zMax: -11.0, indoor: true },
+  { id: 'medbay', nameEn: 'Island Herbalist', nameUr: 'Jazeere ka Hakeem', xMin: 10.5, xMax: 19.8, zMin: -22.5, zMax: -11.0, indoor: true },
+  { id: 'cargo', nameEn: 'Smuggler Dock', nameUr: 'Smuggler Godi', xMin: -19.8, xMax: -10.5, zMin: -9.5, zMax: 9.5, indoor: false },
+  { id: 'corridor', nameEn: 'West Pier Gate', nameUr: 'Maghribi Rasta', xMin: -11.2, xMax: -9.2, zMin: -2.8, zMax: 2.8, indoor: false },
+  { id: 'galley', nameEn: 'Beach Grill & Rum', nameUr: 'Sahil Kitchen', xMin: 10.5, xMax: 19.8, zMin: -9.5, zMax: 9.5, indoor: false },
+  { id: 'corridor', nameEn: 'East Pier Gate', nameUr: 'Mashriqi Rasta', xMin: 9.2, xMax: 11.2, zMin: -2.8, zMax: 2.8, indoor: false },
+  { id: 'corridor', nameEn: 'Jungle Shortcut', nameUr: 'Jungle Rasta', xMin: -3.8, xMax: 3.8, zMin: 10.5, zMax: 21.8, indoor: false },
+  { id: 'engine', nameEn: 'Sunken Treasure Cove', nameUr: 'Khazana Ghaar', xMin: -12.5, xMax: 12.5, zMin: 21.2, zMax: 34.0, indoor: true },
+  { id: 'deck_port', nameEn: 'West Beach', nameUr: 'Maghribi Sahil', xMin: -24.5, xMax: -19.8, zMin: -36.5, zMax: 32.5, indoor: false },
+  { id: 'deck_starboard', nameEn: 'East Beach', nameUr: 'Mashriqi Sahil', xMin: 19.8, xMax: 24.5, zMin: -36.5, zMax: 32.5, indoor: false },
+  { id: 'deck_bow', nameEn: 'North Lagoon Pier', nameUr: 'Shumali Godi', xMin: -24.5, xMax: 24.5, zMin: -40.5, zMax: -35.0, indoor: false },
+  { id: 'corridor', nameEn: 'West Beach Path', nameUr: 'Sahil Rasta', xMin: -20.5, xMax: -19.0, zMin: -2.5, zMax: 2.5, indoor: false },
+  { id: 'corridor', nameEn: 'East Beach Path', nameUr: 'Sahil Rasta', xMin: 19.0, xMax: 20.5, zMin: -2.5, zMax: 2.5, indoor: false },
+];
+
+const ISLAND_WALLS: WallSegment[] = [
+  { x1: -10.0, z1: -11.0, x2: -3.8, z2: -11.0, style: 'mahogany' },
+  { x1: 3.8, z1: -11.0, x2: 10.0, z2: -11.0, style: 'mahogany' },
+  { x1: -10.0, z1: 11.0, x2: -3.8, z2: 11.0, style: 'mahogany' },
+  { x1: 3.8, z1: 11.0, x2: 10.0, z2: 11.0, style: 'mahogany' },
+  { x1: -10.0, z1: -11.0, x2: -10.0, z2: -2.8, style: 'mahogany' },
+  { x1: -10.0, z1: 2.8, x2: -10.0, z2: 11.0, style: 'mahogany' },
+  { x1: 10.0, z1: -11.0, x2: 10.0, z2: -2.8, style: 'mahogany' },
+  { x1: 10.0, z1: 2.8, x2: 10.0, z2: 11.0, style: 'mahogany' },
+  { x1: -8.0, z1: -35.0, x2: -8.0, z2: -22.5, style: 'cream' },
+  { x1: 8.0, z1: -35.0, x2: 8.0, z2: -22.5, style: 'cream' },
+  { x1: -12.5, z1: 21.2, x2: -3.8, z2: 21.2, style: 'mahogany' },
+  { x1: 3.8, z1: 21.2, x2: 12.5, z2: 21.2, style: 'mahogany' },
+  { x1: -12.5, z1: 21.2, x2: -12.5, z2: 34.0, style: 'mahogany' },
+  { x1: 12.5, z1: 21.2, x2: 12.5, z2: 34.0, style: 'mahogany' },
+  { x1: -12.5, z1: 34.0, x2: 12.5, z2: 34.0, style: 'mahogany' },
+];
+
+const ISLAND_FURNITURE: ObstacleBox[] = [
+  { xMin: -2.15, xMax: 2.15, zMin: -5.85, zMax: 5.85 },
+  ...BANQUET_SEATS.map((s) => ({ xMin: s.x - 0.36, xMax: s.x + 0.36, zMin: s.z - 0.36, zMax: s.z + 0.36 })),
+  { xMin: -24.8, xMax: -24.3, zMin: -41.0, zMax: 33.0 },
+  { xMin: 24.3, xMax: 24.8, zMin: -41.0, zMax: 33.0 },
+  { xMin: -24.8, xMax: 24.8, zMin: -40.8, zMax: -40.3 },
+];
+
+const ISLAND_MAP: MapDefinition = {
+  id: 'island',
+  nameEn: 'Corsair Island Port',
+  nameUr: 'Qazzaq Jazeera Port',
+  subtitleEn: 'Sun-bleached pirate lagoon with harbor tavern, cliff lighthouse & treasure cove',
+  subtitleUr: 'Qazzaq jazeera, sahili tavern, roshni minar aur khazana ghaar',
+  badgeColor: '#10b981',
+  skyColor: 0x3b82b6,
+  fogColor: 0x76b4d9,
+  fogDensity: 0.004,
+  oceanColor: 0x0e8c9e,
+  walkableZones: ISLAND_WALKABLE,
+  wallSegments: ISLAND_WALLS,
+  furnitureColliders: ISLAND_FURNITURE,
+  solidColliders: [...buildWallColliders(ISLAND_WALLS), ...ISLAND_FURNITURE],
+  banquetSeats: BANQUET_SEATS,
+  saloonSpawns: SALOON_SPAWNS,
+  emergencyBellPos: EMERGENCY_BELL_POS,
+  tasks: [
+    { id: 'task_helm', roomId: 'bridge', type: 'helm', labelEn: 'Aim Lighthouse Beacon', labelUr: 'Roshni Minar Set Karein', x: 0, z: -29.2, completed: false },
+    { id: 'task_radar', roomId: 'comms', type: 'radar', labelEn: 'Send Harbor Flag Signal', labelUr: 'Bandar-gah Signal Bhejein', x: -15.5, z: -18.5, completed: false },
+    { id: 'task_medscan', roomId: 'medbay', type: 'medscan', labelEn: 'Prepare Island Tonic', labelUr: 'Hakeem Dawai Banayein', x: 14.5, z: -18.5, completed: false },
+    { id: 'task_manifest', roomId: 'cargo', type: 'manifest', labelEn: 'Inspect Smuggler Crates', labelUr: 'Godam Crates Ginein', x: -15.5, z: -5.5, completed: false },
+    { id: 'task_wires', roomId: 'galley', type: 'wires', labelEn: 'Wire Beach Tiki Lanterns', labelUr: 'Sahil Lalten Jodein', x: 16.0, z: -5.0, completed: false },
+    { id: 'task_valves', roomId: 'engine', type: 'valves', labelEn: 'Unlock Sunken Vault Gate', labelUr: 'Khazana Darwaza Kholein', x: 0, z: 28.5, completed: false },
+    { id: 'task_fuel', roomId: 'engine', type: 'fuel', labelEn: 'Refuel Cove Generator', labelUr: 'Generator mein Fuel Dalein', x: 8.2, z: 23.6, completed: false },
+    { id: 'task_artifact', roomId: 'deck_bow', type: 'artifact', labelEn: 'Claim Cursed Artifact (2x Coins)', labelUr: 'Shahi Artifact Uthayein (2x Coins)', x: 0, z: -38.0, completed: false, isCursedArtifact: true },
+  ],
+  vents: [
+    { id: 'vent_comms', roomId: 'comms', x: -16.8, z: -13.0, linksTo: ['vent_cargo', 'vent_medbay'] },
+    { id: 'vent_medbay', roomId: 'medbay', x: 16.8, z: -13.0, linksTo: ['vent_comms', 'vent_galley'] },
+    { id: 'vent_cargo', roomId: 'cargo', x: -16.8, z: 7.0, linksTo: ['vent_comms', 'vent_engine'] },
+    { id: 'vent_galley', roomId: 'galley', x: 16.8, z: 7.0, linksTo: ['vent_medbay', 'vent_engine'] },
+    { id: 'vent_engine', roomId: 'engine', x: 0, z: 24.0, linksTo: ['vent_cargo', 'vent_galley'] },
+  ],
+  waypoints: [
+    { id: 'saloon_n', x: 0, z: -8.6, neighbors: ['saloon_w', 'saloon_e', 'corridor_mid'] },
+    { id: 'saloon_s', x: 0, z: 8.6, neighbors: ['saloon_w', 'saloon_e', 'aft_mid'] },
+    { id: 'saloon_w', x: -6.0, z: 0, neighbors: ['saloon_n', 'saloon_s', 'cargo_mid'] },
+    { id: 'saloon_e', x: 6.0, z: 0, neighbors: ['saloon_n', 'saloon_s', 'galley_mid'] },
+    { id: 'corridor_mid', x: 0, z: -16.2, neighbors: ['saloon_n', 'bridge_mid', 'comms_mid', 'medbay_mid'] },
+    { id: 'bridge_mid', x: 0, z: -27.2, neighbors: ['corridor_mid'] },
+    { id: 'comms_mid', x: -14.5, z: -16.2, neighbors: ['corridor_mid'] },
+    { id: 'medbay_mid', x: 14.5, z: -16.2, neighbors: ['corridor_mid'] },
+    { id: 'cargo_mid', x: -14.0, z: 0, neighbors: ['saloon_w', 'cargo_task', 'deck_port_mid'] },
+    { id: 'cargo_task', x: -15.5, z: -5.5, neighbors: ['cargo_mid'] },
+    { id: 'galley_mid', x: 14.0, z: 0, neighbors: ['saloon_e', 'galley_task', 'deck_star_mid'] },
+    { id: 'galley_task', x: 16.0, z: -5.0, neighbors: ['galley_mid'] },
+    { id: 'aft_mid', x: 0, z: 16.5, neighbors: ['saloon_s', 'engine_entry'] },
+    { id: 'engine_entry', x: 0, z: 24.0, neighbors: ['aft_mid', 'engine_back'] },
+    { id: 'engine_back', x: 0, z: 28.5, neighbors: ['engine_entry'] },
+    { id: 'deck_port_mid', x: -21.6, z: 0, neighbors: ['cargo_mid', 'deck_port_bow'] },
+    { id: 'deck_port_bow', x: -21.6, z: -37.2, neighbors: ['deck_port_mid', 'deck_bow_center'] },
+    { id: 'deck_bow_center', x: 0, z: -37.2, neighbors: ['deck_port_bow', 'deck_star_bow'] },
+    { id: 'deck_star_bow', x: 21.6, z: -37.2, neighbors: ['deck_bow_center', 'deck_star_mid'] },
+    { id: 'deck_star_mid', x: 21.6, z: 0, neighbors: ['galley_mid', 'deck_star_bow'] },
+  ],
+  boundsClamp: { xMin: -23.5, xMax: 23.5, zMin: -39.5, zMax: 33.0 },
+  sabotageFixPoints: {
+    lights: [{ id: 'fix_lights', roomId: 'cargo', x: -15.5, z: -5.5, fixed: false }],
+    comms: [{ id: 'fix_comms', roomId: 'comms', x: -15.5, z: -18.5, fixed: false }],
+    engine: [
+      { id: 'fix_eng1', roomId: 'engine', x: -5.5, z: 24.0, fixed: false },
+      { id: 'fix_eng2', roomId: 'engine', x: 5.5, z: 24.0, fixed: false },
+    ],
+    hull: [
+      { id: 'fix_hull1', roomId: 'engine', x: -5.5, z: 24.0, fixed: false },
+      { id: 'fix_hull2', roomId: 'engine', x: 5.5, z: 24.0, fixed: false },
+    ],
+    kraken: [
+      { id: 'fix_kraken1', roomId: 'deck_bow', x: -12, z: -37.5, fixed: false },
+      { id: 'fix_kraken2', roomId: 'deck_bow', x: 12, z: -37.5, fixed: false },
+    ],
+  },
+  minimapOutlinePath: 'M -24 -36 Q 0 -45 24 -36 Q 26 0 24 33 L -24 33 Q -26 0 -24 -36 Z',
+  minimapRooms: [
+    { x: -10, y: -11, w: 20, h: 22 },
+    { x: -8, y: -35, w: 16, h: 12.5 },
+    { x: -19.8, y: -22.5, w: 9.3, h: 11.5 },
+    { x: 10.5, y: -22.5, w: 9.3, h: 11.5 },
+    { x: -19.8, y: -9.5, w: 9.3, h: 19 },
+    { x: 10.5, y: -9.5, w: 9.3, h: 19 },
+    { x: -12.5, y: 21.2, w: 25, h: 12.8 },
+  ],
+};
+
+// Inject Cursed Artifact task onto classic maps cleanly
+if (!SOVEREIGN_MAP.tasks.some((t) => t.id === 'task_artifact')) {
+  SOVEREIGN_MAP.tasks.push({
+    id: 'task_artifact',
+    roomId: 'deck_bow',
+    type: 'artifact',
+    labelEn: 'Claim Cursed Artifact (2x Coins)',
+    labelUr: 'Shahi Artifact Uthayein (2x Coins)',
+    x: 0,
+    z: -38.2,
+    completed: false,
+    isCursedArtifact: true,
+  });
+}
+if (!SUBMERSIBLE_MAP.tasks.some((t) => t.id === 'task_artifact')) {
+  SUBMERSIBLE_MAP.tasks.push({
+    id: 'task_artifact',
+    roomId: 'bridge',
+    type: 'artifact',
+    labelEn: 'Claim Abyssal Relic (2x Coins)',
+    labelUr: 'Gehra Relic Uthayein (2x Coins)',
+    x: -4.8,
+    z: -30.5,
+    completed: false,
+    isCursedArtifact: true,
+  });
+}
+if (!GALLEON_MAP.tasks.some((t) => t.id === 'task_artifact')) {
+  GALLEON_MAP.tasks.push({
+    id: 'task_artifact',
+    roomId: 'deck_bow',
+    type: 'artifact',
+    labelEn: 'Claim Cursed Idol (2x Coins)',
+    labelUr: 'Qazzaq But Uthayein (2x Coins)',
+    x: 0,
+    z: -37.2,
+    completed: false,
+    isCursedArtifact: true,
+  });
+}
+
 export const MAPS: Record<MapId, MapDefinition> = {
   sovereign: SOVEREIGN_MAP,
   submersible: SUBMERSIBLE_MAP,
   galleon: GALLEON_MAP,
+  island: ISLAND_MAP,
 };
 
-export const MAP_LIST: MapDefinition[] = [SOVEREIGN_MAP, SUBMERSIBLE_MAP, GALLEON_MAP];
+export const MAP_LIST: MapDefinition[] = [SOVEREIGN_MAP, SUBMERSIBLE_MAP, GALLEON_MAP, ISLAND_MAP];
 
 export function getMapDefinition(mapId: MapId = 'sovereign'): MapDefinition {
   return MAPS[mapId] || SOVEREIGN_MAP;

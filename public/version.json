@@ -1,8 +1,8 @@
 {
-  "version": "1.3.9",
-  "build": 139,
+  "version": "1.4.0",
+  "build": 140,
   "releasedAt": "2026-12-18",
-  "notesEn": "v1.3.9 Mega Update: Decorated 3D Waiting Lobby Room, Coins currency & 3D Companion Pets, expanded Wardrobe, Email & Password accounts, ESC Pause Menu & real Quit Game, per-player unique tasks, smarter Bot AI with eyewitness reporting & slower kills, zero voice-chat self-echo, and Hotspot/LAN multiplayer fixes.",
-  "notesUr": "v1.3.9 Mega Update: Saja hua 3D Waiting Lobby Room, Coins currency aur 3D Pets, naye kapde/hats/visors, Email/Password account (popup fix), ESC Pause Menu aur real Quit Game, har player ke alag tasks, samajhdar Bot AI (gawahi + slow kills), voice chat echo fix, aur Hotspot/LAN multiplayer fixes.",
+  "notesEn": "v1.4.0 Ultra Update (50 Features): Sheriff, Detective & Jester roles, Pirate Island map, Storm/Fog weather, Day/Sunset/Night cycle, 3D Kraken sabotage, Cursed Artifact (2x coins), Lobby Mini-Games, Jukebox, Room Themes, QR Share, Daily Rewards, Quests, Treasure Chests, Battle Pass, Ranked Leaderboard, Friends & Clans, Trails/Outfits/Weapon Skins/Finishers, Security Cameras, Vitals Monitor, Ejection Overlay, Quick Chat, Map Ping, Anon Votes, Hide & Seek & Infection modes, Proximity 3D Voice, Victory Card PNG, Session Reconnect & Mobile Controls scaling.",
+  "notesUr": "v1.4.0 Ultra Update (50 Naye Features): Sheriff, Detective aur Jester roles, Pirate Island map, Storm/Fog mausam, Day/Sunset/Night cycle, 3D Kraken sabotage, Cursed Artifact (2x coins), Lobby Mini-Games, Jukebox, Room Themes, QR Share, Daily Rewards, Quests, Treasure Chests, Battle Pass, Ranked Leaderboard, Friends aur Clans, Trails/Outfits/Weapon Skins/Finishers, Security Cameras, Vitals Monitor, Ejection Overlay, Quick Chat, Map Ping, Anon Votes, Hide & Seek aur Infection modes, Proximity 3D Voice, Victory Card PNG, Session Reconnect aur Mobile Controls customization.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }
