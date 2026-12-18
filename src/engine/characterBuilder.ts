@@ -717,15 +717,27 @@ export function createCharacterModel(
     }
   };
 
+  let lastColorHex = colorHex;
+  let lastDisplayName = name;
+
   const setColor = (hex: string, displayName?: string) => {
-    suitMat.color.set(hex);
-    lapelMat.color.set(hex).multiplyScalar(0.55);
-    if (displayName) {
+    const targetName = displayName || lastDisplayName;
+    if (hex === lastColorHex && targetName === lastDisplayName) return;
+
+    if (hex !== lastColorHex) {
+      suitMat.color.set(hex);
+      lapelMat.color.set(hex).multiplyScalar(0.55);
+    }
+
+    if (displayName && (displayName !== lastDisplayName || hex !== lastColorHex)) {
       const oldMap = nameSprite.material.map;
       nameSprite.material.map = makeNameplateTexture(displayName, hex);
       nameSprite.material.needsUpdate = true;
       oldMap?.dispose();
     }
+
+    lastColorHex = hex;
+    lastDisplayName = targetName;
   };
 
   const setKnifeVisible = (visible: boolean) => {

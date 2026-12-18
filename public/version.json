@@ -1,8 +1,8 @@
 {
-  "version": "1.3.6",
-  "build": 136,
-  "releasedAt": "2026-12-17",
-  "notesEn": "v1.3.6 Update: Photorealistic ocean & ship interior, upgraded 3D officer characters, live 3D wardrobe & map previews, and interactive fuel-pouring task animations.",
-  "notesUr": "v1.3.6 Update: Behad realistic samandar aur jahaz, naye officer 3D characters, live 3D skin/hat preview, map tasveer preview, aur fuel dalne ki animation.",
+  "version": "1.3.8",
+  "build": 138,
+  "releasedAt": "2026-12-18",
+  "notesEn": "v1.3.8 Mobile APK & EXE Update: Host can now choose who becomes the Imposter or keep it Random in Multiplayer (LAN/Hotspot & Global Online), plus mobile screen fit, 3D FPS boost, and Hotspot auto-connect.",
+  "notesUr": "v1.3.8 Update (Mobile APK + EXE): Ab Multiplayer mein Host khud chun sakta hai ke kis ko Imposter banana hai ya Random rakhna hai, saath hi mobile fit, smooth FPS aur Hotspot auto-connect.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

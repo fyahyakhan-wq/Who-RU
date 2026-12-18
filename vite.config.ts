@@ -88,17 +88,17 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
           if (fs.existsSync(distDir)) {
-            let version = '1.3.6';
-            let build = 136;
+            let version = '1.3.8';
+            let build = 138;
             try {
-              const verPath = path.resolve(__dirname, 'public/version.json');
+              const verPath = path.resolve(import.meta.dirname, 'public/version.json');
               if (fs.existsSync(verPath)) {
                 const verJson = JSON.parse(fs.readFileSync(verPath, 'utf8'));
                 version = String(verJson.version || version);
@@ -123,7 +123,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

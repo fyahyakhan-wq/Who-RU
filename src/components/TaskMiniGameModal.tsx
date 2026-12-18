@@ -30,6 +30,7 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
   const [dialValue, setDialValue] = useState(25);
   const [targetDial] = useState(() => 65 + Math.floor(Math.random() * 20));
   const [scanProgress, setScanProgress] = useState(0);
+  const [animPhase, setAnimPhase] = useState(0);
 
   // Interactive Hold-to-Pour Fuel Tank state
   const [fuelLevel, setFuelLevel] = useState(0);
@@ -43,6 +44,19 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
     soundEngine.playTaskComplete();
     onComplete(task.id);
   };
+
+  // Continuous smooth 60fps UI animation clock for non-fuel tasks (radar sweep, sparks, laser scan, steam)
+  useEffect(() => {
+    if (task.type === 'fuel') return;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      setAnimPhase((now - start) / 1000);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [task.type]);
 
   useEffect(() => {
     if (task.type !== 'fuel' || !isPouring) return;
@@ -75,15 +89,13 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
   }, [task.type, isPouring, isEngineer]);
 
   const isFuel = task.type === 'fuel';
+  const tol = isEngineer ? 10 : 5;
+  const dialAligned = Math.abs(dialValue - targetDial) <= tol;
 
   return (
-    <div
-      className={`fixed inset-0 z-40 flex items-center justify-center px-4 ${
-        isFuel ? 'bg-black/45' : 'bg-black/75'
-      }`}
-    >
-      <div className="w-full max-w-md bg-[#0e1626]/95 border border-[#d4a353]/45 rounded-xl p-6 space-y-5 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
+    <div className="fixed inset-0 z-40 flex items-center justify-center px-3 py-2 sm:px-4 sm:py-4 bg-black/48">
+      <div className="w-full max-w-md bg-[#0e1626]/95 border border-[#d4a353]/45 rounded-xl p-4 sm:p-6 space-y-3.5 sm:space-y-5 shadow-2xl max-h-[94dvh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2.5 sm:pb-3">
           <div className="flex items-center gap-2.5">
             {isFuel ? (
               <Flame className="w-5 h-5 text-amber-400" />
@@ -91,11 +103,11 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
               <Wrench className="w-5 h-5 text-[#d4a353]" />
             )}
             <div>
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
                 {language === 'ur' ? task.labelUr : task.labelEn}
               </h3>
               {isEngineer && (
-                <p className="text-xs text-sky-300">Chief Engineer 2x Speed Boost Active</p>
+                <p className="text-[11px] sm:text-xs text-sky-300">Chief Engineer 2x Speed Boost Active</p>
               )}
             </div>
           </div>
@@ -108,7 +120,7 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
         </div>
 
         {isFuel && (
-          <div className="space-y-4 select-none">
+          <div className="space-y-3 sm:space-y-4 select-none">
             <p className="text-xs text-slate-300">
               {language === 'ur'
                 ? 'Tank bharne ke liye neeche diya button dabaye rakhein:'
@@ -116,7 +128,7 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
             </p>
 
             {/* Animated Jerrycan -> Funnel -> Glass Gauge Visual */}
-            <div className="relative h-56 rounded-xl bg-[#070b12] border border-white/12 overflow-hidden flex items-center justify-center">
+            <div className="relative h-36 sm:h-52 rounded-xl bg-[#070b12] border border-white/12 overflow-hidden flex items-center justify-center">
               <svg viewBox="0 0 320 200" className="w-full h-full">
                 <defs>
                   <linearGradient id="fuelLiquidGrad" x1="0" y1="0" x2="0" y2="1">
@@ -129,10 +141,8 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                   </clipPath>
                 </defs>
 
-                {/* Deck Floor */}
                 <rect x="0" y="180" width="320" height="20" fill="#111927" />
 
-                {/* Engine Fuel Tank + Sight Glass */}
                 <rect
                   x="166"
                   y="78"
@@ -143,10 +153,8 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                   stroke="#475569"
                   strokeWidth="2.5"
                 />
-                {/* Glass interior background */}
                 <rect x="176" y="88" width="84" height="92" rx="8" fill="#090f19" />
 
-                {/* Rising Liquid Fuel Inside Tank */}
                 <g clipPath="url(#tankGlassClip)">
                   <rect
                     x="176"
@@ -173,13 +181,11 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                   )}
                 </g>
 
-                {/* Tank Target Marker */}
                 <line x1="170" y1="92" x2="266" y2="92" stroke="#10b981" strokeWidth="1.5" strokeDasharray="4 3" />
                 <text x="218" y="106" textAnchor="middle" fill="#cbd5e1" fontSize="12" fontWeight="bold">
                   {Math.round(fuelLevel)}%
                 </text>
 
-                {/* Brass Intake Funnel on top of Tank */}
                 <polygon
                   points="196,54 240,54 226,78 210,78"
                   fill="#d4a353"
@@ -187,7 +193,6 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                   strokeWidth="1.5"
                 />
 
-                {/* Pouring Amber Fuel Stream (Visible when holding Pour) */}
                 {isPouring && (
                   <g>
                     <path
@@ -205,13 +210,11 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                       strokeWidth="2.5"
                       strokeDasharray="8 6"
                     />
-                    {/* Splash droplets at funnel */}
                     <circle cx="211" cy="52" r="2.5" fill="#fde047" />
                     <circle cx="226" cy="50" r="2" fill="#fbbf24" />
                   </g>
                 )}
 
-                {/* Animated Tilting Red Steel Fuel Jerrycan */}
                 <g
                   style={{
                     transformOrigin: '112px 70px',
@@ -221,7 +224,6 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                     transition: 'transform 160ms ease-out',
                   }}
                 >
-                  {/* Can body */}
                   <rect
                     x="48"
                     y="44"
@@ -232,17 +234,13 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                     stroke="#7f1d1d"
                     strokeWidth="2.5"
                   />
-                  {/* X Emboss ribs */}
                   <line x1="58" y1="58" x2="96" y2="112" stroke="#991b1b" strokeWidth="4" strokeLinecap="round" />
                   <line x1="96" y1="58" x2="58" y2="112" stroke="#991b1b" strokeWidth="4" strokeLinecap="round" />
-                  {/* Yellow FUEL band */}
                   <rect x="48" y="88" width="58" height="14" fill="#fbbf24" />
                   <text x="77" y="99" textAnchor="middle" fill="#1e293b" fontSize="9" fontWeight="900">
                     FUEL
                   </text>
-                  {/* Top Handle */}
                   <rect x="54" y="34" width="28" height="10" rx="3" fill="#1e293b" />
-                  {/* Brass Pour Spout */}
                   <polygon points="94,44 108,34 116,42 102,52" fill="#d4a353" />
                   <rect
                     x="110"
@@ -257,7 +255,6 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
               </svg>
             </div>
 
-            {/* Hold-to-Pour Button */}
             <button
               type="button"
               onPointerDown={() => setIsPouring(true)}
@@ -289,12 +286,76 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
         )}
 
         {(task.type === 'wires' || task.type === 'manifest') && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <p className="text-xs text-slate-300">
               {language === 'ur'
                 ? 'Bayen aur dayen ek hi rang ke terminal jodein:'
                 : 'Select a left terminal, then click its matching color on the right:'}
             </p>
+
+            {/* Live Animated Circuit Bridge */}
+            <div className="h-24 sm:h-32 rounded-xl bg-[#070b12] border border-white/12 px-2 flex items-center justify-center overflow-hidden">
+              <svg viewBox="0 0 300 120" className="w-full h-full">
+                {[0, 1, 2].map((i) => {
+                  const leftW = WIRE_COLORS[i];
+                  const rightIdx = 2 - i;
+                  const ly = 22 + i * 38;
+                  const ry = 22 + rightIdx * 38;
+                  const isDone = matchedWires.includes(leftW.id);
+                  const isSel = selectedLeft === leftW.id;
+                  const sparkT = (animPhase * 0.9 + i * 0.3) % 1;
+                  const sx = 34 + sparkT * 232;
+                  const sy = (1 - sparkT) * ly + sparkT * ry;
+                  return (
+                    <g key={leftW.id}>
+                      <line
+                        x1="34"
+                        y1={ly}
+                        x2="266"
+                        y2={ry}
+                        stroke={isDone ? leftW.hex : 'rgba(148,163,184,0.16)'}
+                        strokeWidth={isDone ? '4' : '1.5'}
+                        strokeDasharray={isDone ? 'none' : '4 5'}
+                        strokeLinecap="round"
+                      />
+                      {isDone && (
+                        <>
+                          <line
+                            x1="34"
+                            y1={ly}
+                            x2="266"
+                            y2={ry}
+                            stroke="#ffffff"
+                            strokeWidth="1.5"
+                            strokeDasharray="10 12"
+                            strokeDashoffset={-animPhase * 42}
+                            opacity="0.7"
+                          />
+                          <circle cx={sx} cy={sy} r="4.5" fill="#fef08a" opacity="0.95" />
+                        </>
+                      )}
+                      <circle
+                        cx="24"
+                        cy={ly}
+                        r={isSel ? '9' : '7'}
+                        fill={leftW.hex}
+                        stroke={isSel ? '#ffffff' : '#0f172a'}
+                        strokeWidth="2"
+                      />
+                      <circle
+                        cx="276"
+                        cy={22 + i * 38}
+                        r="7"
+                        fill={WIRE_COLORS[2 - i].hex}
+                        stroke="#0f172a"
+                        strokeWidth="2"
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
             <div className="grid grid-cols-2 gap-6">
               <div className="space-y-2">
                 {WIRE_COLORS.map((w) => {
@@ -307,11 +368,11 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                         soundEngine.playUiClick();
                         setSelectedLeft(w.id);
                       }}
-                      className={`w-full py-2.5 px-3 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
+                      className={`w-full py-2.5 px-3 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-all ${
                         done
                           ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
                           : selectedLeft === w.id
-                            ? 'border-[#d4a353] bg-[#d4a353]/20 text-white'
+                            ? 'border-[#d4a353] bg-[#d4a353]/20 text-white scale-[1.02]'
                             : 'bg-[#070b12] border-white/10 text-slate-200'
                       }`}
                     >
@@ -335,11 +396,11 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                           setMatchedWires(next);
                           setSelectedLeft(null);
                           if (next.length === WIRE_COLORS.length || (isEngineer && next.length >= 2)) {
-                            finish();
+                            window.setTimeout(finish, 320);
                           }
                         }
                       }}
-                      className={`w-full py-2.5 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between ${
+                      className={`w-full py-2.5 px-3 rounded-lg border text-xs font-semibold flex items-center justify-between transition-all ${
                         done
                           ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
                           : 'bg-[#070b12] border-white/10 text-slate-200 hover:border-white/30'
@@ -357,6 +418,129 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
 
         {(task.type === 'helm' || task.type === 'radar' || task.type === 'valves') && (
           <div className="space-y-4">
+            {/* Task-Specific Animated Maritime Gauge Visual */}
+            <div className="h-32 sm:h-44 rounded-xl bg-[#070b12] border border-white/12 flex items-center justify-center overflow-hidden">
+              {task.type === 'radar' ? (
+                <svg viewBox="0 0 240 160" className="w-full h-full">
+                  <circle cx="78" cy="80" r="62" fill="#041517" stroke="#0e7490" strokeWidth="2" />
+                  <circle cx="78" cy="80" r="42" fill="none" stroke="#0e7490" strokeWidth="0.9" opacity="0.55" />
+                  <circle cx="78" cy="80" r="22" fill="none" stroke="#0e7490" strokeWidth="0.9" opacity="0.55" />
+                  <line x1="16" y1="80" x2="140" y2="80" stroke="#0e7490" strokeWidth="0.8" opacity="0.45" />
+                  <line x1="78" y1="18" x2="78" y2="142" stroke="#0e7490" strokeWidth="0.8" opacity="0.45" />
+                  {/* Sweeping Sonar Arm */}
+                  <line
+                    x1="78"
+                    y1="80"
+                    x2={78 + Math.cos(animPhase * 2.4) * 58}
+                    y2={80 + Math.sin(animPhase * 2.4) * 58}
+                    stroke={dialAligned ? '#10b981' : '#38bdf8'}
+                    strokeWidth="2.5"
+                  />
+                  {/* Blips */}
+                  <circle
+                    cx={78 + Math.cos((targetDial / 100) * Math.PI * 2) * 34}
+                    cy={80 + Math.sin((targetDial / 100) * Math.PI * 2) * 34}
+                    r={3.5 + Math.sin(animPhase * 6) * 1.2}
+                    fill="#fbbf24"
+                  />
+                  {/* Harmonic Frequency Waves */}
+                  <path
+                    d={`M 152 80 Q 175 ${80 - targetDial * 0.45} 195 80 T 232 80`}
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth="1.8"
+                    opacity="0.5"
+                  />
+                  <path
+                    d={`M 152 80 Q 175 ${80 - dialValue * 0.45} 195 80 T 232 80`}
+                    fill="none"
+                    stroke={dialAligned ? '#10b981' : '#38bdf8'}
+                    strokeWidth="2.6"
+                  />
+                </svg>
+              ) : task.type === 'helm' ? (
+                <svg viewBox="0 0 240 160" className="w-full h-full">
+                  {/* Rotating Mahogany & Brass Ship's Wheel */}
+                  <g
+                    style={{
+                      transformOrigin: '80px 80px',
+                      transform: `rotate(${(dialValue - 50) * 3.6}deg)`,
+                      transition: 'transform 90ms ease-out',
+                    }}
+                  >
+                    <circle cx="80" cy="80" r="46" fill="none" stroke="#7c2d12" strokeWidth="10" />
+                    <circle cx="80" cy="80" r="46" fill="none" stroke="#d4a353" strokeWidth="2.2" />
+                    {[0, 45, 90, 135].map((deg) => {
+                      const rad = (deg * Math.PI) / 180;
+                      const dx = Math.cos(rad) * 58;
+                      const dy = Math.sin(rad) * 58;
+                      return (
+                        <line
+                          key={deg}
+                          x1={80 - dx}
+                          y1={80 - dy}
+                          x2={80 + dx}
+                          y2={80 + dy}
+                          stroke="#b45309"
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+                    <circle cx="80" cy="80" r="12" fill="#d4a353" stroke="#1e293b" strokeWidth="2" />
+                  </g>
+                  {/* Brass Compass Bearing */}
+                  <circle cx="184" cy="80" r="40" fill="#0f172a" stroke="#d4a353" strokeWidth="2.5" />
+                  <polygon
+                    points="184,48 190,80 184,88 178,80"
+                    fill={dialAligned ? '#10b981' : '#ef4444'}
+                    style={{
+                      transformOrigin: '184px 80px',
+                      transform: `rotate(${(dialValue - targetDial) * 2.5}deg)`,
+                    }}
+                  />
+                  <text x="184" y="135" textAnchor="middle" fill="#d4a353" fontSize="11" fontWeight="bold">
+                    {dialValue}° / {targetDial}°
+                  </text>
+                </svg>
+              ) : (
+                <svg viewBox="0 0 240 160" className="w-full h-full">
+                  {/* Rotating Crimson Steam Valve Handwheel */}
+                  <g
+                    style={{
+                      transformOrigin: '78px 86px',
+                      transform: `rotate(${(dialValue - 50) * 4.2}deg)`,
+                      transition: 'transform 80ms ease-out',
+                    }}
+                  >
+                    <circle cx="78" cy="86" r="42" fill="none" stroke="#dc2626" strokeWidth="9" />
+                    <line x1="36" y1="86" x2="120" y2="86" stroke="#b91c1c" strokeWidth="6" />
+                    <line x1="78" y1="44" x2="78" y2="128" stroke="#b91c1c" strokeWidth="6" />
+                    <circle cx="78" cy="86" r="10" fill="#d4a353" />
+                  </g>
+                  {/* Animated Steam Puffs */}
+                  {!dialAligned && (
+                    <g opacity={0.4 + Math.sin(animPhase * 8) * 0.25}>
+                      <circle cx="145" cy={52 - ((animPhase * 22) % 24)} r="7" fill="#e2e8f0" />
+                      <circle cx="156" cy={44 - ((animPhase * 26) % 28)} r="5.5" fill="#cbd5e1" />
+                    </g>
+                  )}
+                  {/* PSI Gauge Dial */}
+                  <circle cx="182" cy="86" r="38" fill="#0f172a" stroke="#94a3b8" strokeWidth="3" />
+                  <line
+                    x1="182"
+                    y1="86"
+                    x2={182 + Math.cos(((dialValue - 50) * 2.4 - 90) * (Math.PI / 180)) * 28}
+                    y2={86 + Math.sin(((dialValue - 50) * 2.4 - 90) * (Math.PI / 180)) * 28}
+                    stroke={dialAligned ? '#10b981' : '#f59e0b'}
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="182" cy="86" r="4" fill="#d4a353" />
+                </svg>
+              )}
+            </div>
+
             <div className="flex justify-between text-xs text-slate-300">
               <span>
                 {language === 'ur' ? 'Matlooba Degree:' : 'Target Calibration:'}{' '}
@@ -374,23 +558,26 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
             />
             <button
               onClick={() => {
-                const tol = isEngineer ? 10 : 5;
-                if (Math.abs(dialValue - targetDial) <= tol) {
+                if (dialAligned) {
                   finish();
                 } else {
                   soundEngine.playAlarm();
                 }
               }}
-              className="w-full py-3 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] flex items-center justify-center gap-2 text-sm"
+              className={`w-full py-3 font-bold rounded-lg flex items-center justify-center gap-2 text-sm transition-colors ${
+                dialAligned
+                  ? 'bg-emerald-500 text-[#070b12] hover:bg-emerald-400'
+                  : 'bg-[#d4a353] text-[#070b12] hover:bg-[#e5b86b]'
+              }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              {Math.abs(dialValue - targetDial) <= (isEngineer ? 10 : 5)
+              {dialAligned
                 ? language === 'ur'
                   ? 'Mukammal Karein'
                   : 'Lock Calibration'
                 : language === 'ur'
-                  ? `Range ke qareeb layein (±${isEngineer ? 10 : 5}°)`
-                  : `Align within ±${isEngineer ? 10 : 5}° of target`}
+                  ? `Range ke qareeb layein (±${tol}°)`
+                  : `Align within ±${tol}° of target`}
             </button>
           </div>
         )}
@@ -402,9 +589,40 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                 ? 'Biometric scan mukammal karne ke liye button dabayein:'
                 : 'Click Scan Pulse repeatedly until biometric signature reaches 100%:'}
             </p>
+
+            {/* Animated Laser Medbay Scanner Graphic */}
+            <div className="h-32 sm:h-44 rounded-xl bg-[#070b12] border border-emerald-500/25 flex items-center justify-center overflow-hidden">
+              <svg viewBox="0 0 260 150" className="w-full h-full">
+                {/* Silhouette Head & Shoulders */}
+                <circle cx="80" cy="48" r="18" fill="#0f2922" stroke="#10b981" strokeWidth="1.8" />
+                <path d="M 46 128 Q 46 80 80 80 Q 114 80 114 128 Z" fill="#0f2922" stroke="#10b981" strokeWidth="1.8" />
+                {/* Oscillating Horizontal Emerald Laser Beam */}
+                <line
+                  x1="34"
+                  y1={28 + ((Math.sin(animPhase * 3.2) + 1) * 0.5) * 98}
+                  x2="126"
+                  y2={28 + ((Math.sin(animPhase * 3.2) + 1) * 0.5) * 98}
+                  stroke="#34d399"
+                  strokeWidth="3"
+                />
+                {/* ECG Heartbeat Trace */}
+                <polyline
+                  points="146,75 162,75 170,50 178,100 186,62 194,82 204,75 242,75"
+                  fill="none"
+                  stroke="#10b981"
+                  strokeWidth="2.5"
+                  strokeDasharray="140"
+                  strokeDashoffset={-animPhase * 90}
+                />
+                <text x="194" y="116" textAnchor="middle" fill="#34d399" fontSize="14" fontWeight="bold">
+                  {scanProgress}%
+                </text>
+              </svg>
+            </div>
+
             <div className="w-full h-3 bg-[#070b12] rounded-full overflow-hidden border border-white/10">
               <div
-                className="h-full bg-emerald-500 transition-all"
+                className="h-full bg-emerald-500 transition-all duration-200"
                 style={{ width: `${scanProgress}%` }}
               />
             </div>
@@ -414,7 +632,7 @@ export const TaskMiniGameModal: React.FC<TaskMiniGameModalProps> = ({
                 const step = isEngineer ? 50 : 34;
                 const next = Math.min(100, scanProgress + step);
                 setScanProgress(next);
-                if (next >= 100) finish();
+                if (next >= 100) window.setTimeout(finish, 260);
               }}
               className="w-full py-3 bg-emerald-500 text-[#070b12] font-bold rounded-lg hover:bg-emerald-400 text-sm"
             >

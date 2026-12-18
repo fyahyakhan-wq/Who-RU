@@ -1,7 +1,12 @@
+import type { DiscoveredLanHost } from '../types/game';
+
 interface LanHostPluginInterface {
   getLanIps(): Promise<{ lanIps?: string[] }>;
   startServer(opts: { port: number }): Promise<{ running: boolean; port: number; lanIps?: string[] }>;
   stopServer(): Promise<{ running: boolean }>;
+  openHotspotSettings(): Promise<{ opened: boolean }>;
+  openWifiSettings(): Promise<{ opened: boolean }>;
+  discoverHosts(): Promise<{ hosts?: DiscoveredLanHost[] }>;
 }
 
 interface CapacitorGlobal {
@@ -44,4 +49,37 @@ export async function startMobileLanHost(
     baseUrl: `http://127.0.0.1:${res.port || port}`,
     lanIps: res.lanIps || [],
   };
+}
+
+export async function openMobileHotspotSettings(): Promise<boolean> {
+  const plugin = getLanHostPlugin();
+  if (!plugin?.openHotspotSettings) return false;
+  try {
+    const res = await plugin.openHotspotSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openMobileWifiSettings(): Promise<boolean> {
+  const plugin = getLanHostPlugin();
+  if (!plugin?.openWifiSettings) return false;
+  try {
+    const res = await plugin.openWifiSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function discoverMobileLanHosts(): Promise<DiscoveredLanHost[]> {
+  const plugin = getLanHostPlugin();
+  if (!plugin?.discoverHosts) return [];
+  try {
+    const res = await plugin.discoverHosts();
+    return Array.isArray(res?.hosts) ? res.hosts : [];
+  } catch {
+    return [];
+  }
 }

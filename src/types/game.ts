@@ -5,6 +5,7 @@ export type ScreenPhase =
   | 'menu'
   | 'singleplayer_setup'
   | 'wardrobe'
+  | 'profile'
   | 'multiplayer_hub'
   | 'lobby'
   | 'options'
@@ -165,6 +166,7 @@ export interface MatchConfig {
   imposterCount: number;
   botDifficulty: 'casual' | 'smart' | 'ruthless';
   rolePreference?: 'random' | 'crewmate' | 'imposter';
+  specificRolePreference?: 'random' | RoleId;
   roomCode?: string;
 }
 
@@ -176,6 +178,16 @@ export interface PublicRoomSummary {
   status: 'lobby' | 'playing';
   mode: 'lan' | 'online';
   mapId?: MapId;
+  noBots?: boolean;
+  hostUrl?: string;
+  hostIp?: string;
+}
+
+export interface DiscoveredLanHost {
+  ip: string;
+  port: number;
+  url: string;
+  rooms: PublicRoomSummary[];
 }
 
 export interface LobbyPlayer {

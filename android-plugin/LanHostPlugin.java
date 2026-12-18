@@ -1,6 +1,9 @@
 package com.farfxgames.whoru;
 
+import android.content.ComponentName;
+import android.content.Intent;
 import android.content.res.AssetManager;
+import android.provider.Settings;
 import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -17,11 +20,16 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -44,10 +52,15 @@ public class LanHostPlugin extends Plugin {
         "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#e2e8f0"
     };
 
+    private static final int DISCOVERY_PORT = 39888;
+    private static final String DISCOVERY_MAGIC = "WHORU_DISCOVER";
+
     private ServerSocket serverSocket;
+    private DatagramSocket discoverySocket;
     private volatile boolean running = false;
     private int activePort = 3000;
     private ExecutorService pool;
+    private final ExecutorService helperPool = Executors.newCachedThreadPool();
     private final Map<String, GameRoom> rooms = new ConcurrentHashMap<>();
     private final Random random = new Random();
 
@@ -70,6 +83,8 @@ public class LanHostPlugin extends Plugin {
         String hostId;
         String status = "lobby";
         String mode = "lan";
+        String mapId = "sovereign";
+        boolean noBots = false;
         final Map<String, ConnectedPlayer> players = new ConcurrentHashMap<>();
     }
 
@@ -146,15 +161,182 @@ public class LanHostPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openHotspotSettings(PluginCall call) {
+        boolean opened = false;
+        try {
+            Intent tether = new Intent();
+            tether.setComponent(new ComponentName("com.android.settings", "com.android.settings.TetherSettings"));
+            tether.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(tether);
+            opened = true;
+        } catch (Exception ignored) {
+            try {
+                Intent wireless = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                wireless.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(wireless);
+                opened = true;
+            } catch (Exception ignored2) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(fallback);
+                    opened = true;
+                } catch (Exception ignored3) {
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openWifiSettings(PluginCall call) {
+        boolean opened = false;
+        try {
+            Intent wifi = new Intent(Settings.ACTION_WIFI_SETTINGS);
+            wifi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(wifi);
+            opened = true;
+        } catch (Exception ignored) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                opened = true;
+            } catch (Exception ignored2) {
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void discoverHosts(PluginCall call) {
+        helperPool.submit(() -> {
+            JSArray hostsArr = new JSArray();
+            try {
+                List<String> myIps = detectLanIps();
+                // Always probe common Android & Windows Hotspot gateway IPs + subnet .1 gateways
+                List<String> candidateIps = new ArrayList<>();
+                for (String myIp : myIps) {
+                    String[] parts = myIp.split("\\.");
+                    if (parts.length == 4) {
+                        String gw = parts[0] + "." + parts[1] + "." + parts[2] + ".1";
+                        if (!gw.equals(myIp) && !candidateIps.contains(gw)) {
+                            candidateIps.add(gw);
+                        }
+                    }
+                }
+                for (String preset : new String[]{"192.168.43.1", "172.20.10.1", "192.168.137.1"}) {
+                    if (!myIps.contains(preset) && !candidateIps.contains(preset)) {
+                        candidateIps.add(preset);
+                    }
+                }
+
+                Map<String, JSONObject> foundByIp = new ConcurrentHashMap<>();
+
+                // 1. UDP Broadcast Discovery for ~550ms
+                try (DatagramSocket sock = new DatagramSocket()) {
+                    sock.setBroadcast(true);
+                    sock.setSoTimeout(550);
+                    byte[] req = DISCOVERY_MAGIC.getBytes(StandardCharsets.UTF_8);
+                    try {
+                        sock.send(new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), DISCOVERY_PORT));
+                    } catch (Exception ignored) {
+                    }
+                    for (String myIp : myIps) {
+                        String[] parts = myIp.split("\\.");
+                        if (parts.length == 4) {
+                            String bcast = parts[0] + "." + parts[1] + "." + parts[2] + ".255";
+                            try {
+                                sock.send(new DatagramPacket(req, req.length, InetAddress.getByName(bcast), DISCOVERY_PORT));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                    long deadline = System.currentTimeMillis() + 550;
+                    byte[] buf = new byte[4096];
+                    while (System.currentTimeMillis() < deadline) {
+                        try {
+                            DatagramPacket dp = new DatagramPacket(buf, buf.length);
+                            sock.receive(dp);
+                            String srcIp = dp.getAddress() != null ? dp.getAddress().getHostAddress() : null;
+                            if (srcIp != null && !myIps.contains(srcIp)) {
+                                String body = new String(dp.getData(), 0, dp.getLength(), StandardCharsets.UTF_8);
+                                JSONObject payload = new JSONObject(body);
+                                if ("WHORU_HOST".equals(payload.optString("type"))) {
+                                    int port = payload.optInt("port", 3000);
+                                    JSONObject hostObj = new JSONObject();
+                                    hostObj.put("ip", srcIp);
+                                    hostObj.put("port", port);
+                                    hostObj.put("url", "http://" + srcIp + ":" + port);
+                                    hostObj.put("rooms", payload.optJSONArray("rooms") != null ? payload.optJSONArray("rooms") : new JSONArray());
+                                    foundByIp.put(srcIp, hostObj);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+
+                // 2. Direct HTTP probe on gateway IPs
+                for (String ip : candidateIps) {
+                    if (foundByIp.containsKey(ip)) continue;
+                    try {
+                        URL url = new URL("http://" + ip + ":3000/api/rooms");
+                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                        conn.setConnectTimeout(600);
+                        conn.setReadTimeout(600);
+                        if (conn.getResponseCode() == 200) {
+                            try (InputStream is = conn.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                byte[] b = new byte[2048];
+                                int n;
+                                while ((n = is.read(b)) != -1) bos.write(b, 0, n);
+                                JSONObject resp = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                                JSONArray rArr = resp.optJSONArray("rooms");
+                                if (rArr != null) {
+                                    JSONObject hostObj = new JSONObject();
+                                    hostObj.put("ip", ip);
+                                    hostObj.put("port", 3000);
+                                    hostObj.put("url", "http://" + ip + ":3000");
+                                    hostObj.put("rooms", rArr);
+                                    foundByIp.put(ip, hostObj);
+                                }
+                            }
+                        }
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                for (JSONObject h : foundByIp.values()) {
+                    hostsArr.put(JSObject.fromJSONObject(h));
+                }
+            } catch (Exception ignored) {
+            }
+            JSObject ret = new JSObject();
+            ret.put("hosts", hostsArr);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
     public void startServer(PluginCall call) {
         int port = call.getInt("port", 3000);
         try {
             if (!running) {
                 activePort = port;
-                serverSocket = new ServerSocket(port);
+                serverSocket = new ServerSocket();
+                serverSocket.setReuseAddress(true);
+                serverSocket.bind(new InetSocketAddress(port));
                 running = true;
                 pool = Executors.newCachedThreadPool();
                 pool.submit(this::acceptLoop);
+                pool.submit(this::udpDiscoveryLoop);
             }
             JSObject ret = new JSObject();
             ret.put("running", true);
@@ -181,11 +363,19 @@ public class LanHostPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         shutdownServer();
+        helperPool.shutdownNow();
         super.handleOnDestroy();
     }
 
     private void shutdownServer() {
         running = false;
+        if (discoverySocket != null) {
+            try {
+                discoverySocket.close();
+            } catch (Exception ignored) {
+            }
+            discoverySocket = null;
+        }
         if (serverSocket != null) {
             try {
                 serverSocket.close();
@@ -198,6 +388,31 @@ public class LanHostPlugin extends Plugin {
             pool = null;
         }
         rooms.clear();
+    }
+
+    private void udpDiscoveryLoop() {
+        try {
+            discoverySocket = new DatagramSocket(null);
+            discoverySocket.setReuseAddress(true);
+            discoverySocket.setBroadcast(true);
+            discoverySocket.bind(new InetSocketAddress(DISCOVERY_PORT));
+            byte[] buf = new byte[512];
+            while (running && discoverySocket != null && !discoverySocket.isClosed()) {
+                DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                discoverySocket.receive(packet);
+                String msg = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8).trim();
+                if (DISCOVERY_MAGIC.equals(msg)) {
+                    JSONObject reply = new JSONObject();
+                    reply.put("type", "WHORU_HOST");
+                    reply.put("port", activePort);
+                    reply.put("rooms", buildRoomsJsonArray());
+                    byte[] respBytes = reply.toString().getBytes(StandardCharsets.UTF_8);
+                    DatagramPacket resp = new DatagramPacket(respBytes, respBytes.length, packet.getAddress(), packet.getPort());
+                    discoverySocket.send(resp);
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void acceptLoop() {
@@ -294,20 +509,8 @@ public class LanHostPlugin extends Plugin {
             return;
         }
         if ("/api/rooms".equals(pathOnly)) {
-            JSONArray list = new JSONArray();
-            for (GameRoom r : rooms.values()) {
-                ConnectedPlayer host = r.players.get(r.hostId);
-                JSONObject item = new JSONObject();
-                item.put("code", r.code);
-                item.put("hostName", host != null ? host.name : "Captain");
-                item.put("playerCount", r.players.size());
-                item.put("maxPlayers", 10);
-                item.put("status", r.status);
-                item.put("mode", r.mode);
-                list.put(item);
-            }
             JSONObject obj = new JSONObject();
-            obj.put("rooms", list);
+            obj.put("rooms", buildRoomsJsonArray());
             writeHttpResponse(out, "200 OK", "application/json; charset=utf-8",
                 obj.toString().getBytes(StandardCharsets.UTF_8));
             return;
@@ -492,6 +695,8 @@ public class LanHostPlugin extends Plugin {
                 joined.put("code", code);
                 joined.put("clientId", client.clientId);
                 joined.put("hostId", room.hostId);
+                joined.put("noBots", room.noBots);
+                joined.put("mapId", room.mapId);
                 joined.put("players", serializePlayers(room));
                 client.sendJson(joined);
                 return;
@@ -534,6 +739,8 @@ public class LanHostPlugin extends Plugin {
                 joined.put("code", code);
                 joined.put("clientId", client.clientId);
                 joined.put("hostId", room.hostId);
+                joined.put("noBots", room.noBots);
+                joined.put("mapId", room.mapId);
                 joined.put("players", playersArr);
                 client.sendJson(joined);
 
@@ -570,12 +777,26 @@ public class LanHostPlugin extends Plugin {
                 return;
             }
 
+            if ("room:settings".equals(type) && room.hostId.equals(client.clientId)) {
+                room.noBots = msg.optBoolean("noBots", false);
+                JSONObject out = new JSONObject();
+                out.put("type", "room:settings");
+                out.put("noBots", room.noBots);
+                broadcastRoom(room, out, null);
+                return;
+            }
+
             if ("match:start".equals(type) && room.hostId.equals(client.clientId)) {
+                if (room.noBots && room.players.size() < 3) {
+                    sendError(client, "At least 3 human players are required when bots are disabled.");
+                    return;
+                }
                 room.status = "playing";
+                room.mapId = msg.optString("mapId", "sovereign");
                 JSONObject out = new JSONObject();
                 out.put("type", "match:started");
                 out.put("assignments", msg.opt("assignments"));
-                out.put("mapId", msg.optString("mapId", "sovereign"));
+                out.put("mapId", room.mapId);
                 out.put("seed", msg.optLong("seed", System.currentTimeMillis()));
                 broadcastRoom(room, out, null);
                 return;
@@ -747,28 +968,63 @@ public class LanHostPlugin extends Plugin {
         return s.length() <= max ? s : s.substring(0, max);
     }
 
+    private JSONArray buildRoomsJsonArray() {
+        JSONArray list = new JSONArray();
+        try {
+            for (GameRoom r : rooms.values()) {
+                ConnectedPlayer host = r.players.get(r.hostId);
+                JSONObject item = new JSONObject();
+                item.put("code", r.code);
+                item.put("hostName", host != null ? host.name : "Captain");
+                item.put("playerCount", r.players.size());
+                item.put("maxPlayers", 10);
+                item.put("status", r.status);
+                item.put("mode", r.mode);
+                item.put("mapId", r.mapId);
+                item.put("noBots", r.noBots);
+                list.put(item);
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
     private List<String> detectLanIps() {
-        List<String> ips = new ArrayList<>();
+        List<String> priorityHotspot = new ArrayList<>();
+        List<String> wifiIps = new ArrayList<>();
+        List<String> otherIps = new ArrayList<>();
         try {
             Enumeration<NetworkInterface> nets = NetworkInterface.getNetworkInterfaces();
             for (NetworkInterface ni : Collections.list(nets)) {
                 if (ni.isLoopback() || !ni.isUp()) continue;
+                String ifName = ni.getName() != null ? ni.getName().toLowerCase(Locale.US) : "";
+                // Skip cellular carrier / VPN tunnels that cannot serve LAN hotspot clients
+                if (ifName.startsWith("rmnet") || ifName.startsWith("ccmni") || ifName.startsWith("tun")
+                    || ifName.startsWith("ppp") || ifName.startsWith("dummy")) {
+                    continue;
+                }
                 for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
                     if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
                         String host = addr.getHostAddress();
-                        if (host != null && !ips.contains(host)) {
-                            // Prefer 192.168.43.x (Android Hotspot default) first
-                            if (host.startsWith("192.168.43.") || host.startsWith("192.168.")) {
-                                ips.add(0, host);
-                            } else {
-                                ips.add(host);
-                            }
+                        if (host == null) continue;
+                        if (ifName.startsWith("ap") || ifName.startsWith("swlan") || ifName.startsWith("softap")
+                            || host.startsWith("192.168.43.") || host.startsWith("192.168.137.")
+                            || host.startsWith("172.20.10.")) {
+                            if (!priorityHotspot.contains(host)) priorityHotspot.add(host);
+                        } else if (ifName.startsWith("wlan") || host.startsWith("192.168.")) {
+                            if (!wifiIps.contains(host)) wifiIps.add(host);
+                        } else {
+                            if (!otherIps.contains(host)) otherIps.add(host);
                         }
                     }
                 }
             }
         } catch (Exception ignored) {
         }
-        return ips;
+        List<String> result = new ArrayList<>();
+        result.addAll(priorityHotspot);
+        result.addAll(wifiIps);
+        result.addAll(otherIps);
+        return result;
     }
 }

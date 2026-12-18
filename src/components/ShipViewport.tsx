@@ -95,6 +95,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   activeTaskTypeRef.current = activeTaskType;
 
   const rebuildMapWorldRef = useRef<((nextMapId: MapId) => void) | null>(null);
+  const applyQualityRef = useRef<(() => void) | null>(null);
 
   const callbacksRef = useRef({
     onIntroPhaseChange,
@@ -127,6 +128,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   }, [mapId]);
 
   useEffect(() => {
+    applyQualityRef.current?.();
+  }, [settings.graphicsQuality, settings.shadows]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
@@ -140,22 +145,55 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const isMobileGpu =
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      window.innerWidth < 860;
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && !isMobileGpu,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.22;
     renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.shadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x1a4259, isMobileGpu ? 1.18 : 0.95);
+    const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.85);
+    moonKey.position.set(-34, 48, -65);
+    moonKey.castShadow = !isSoftwareGl && settingsRef.current.shadows;
+    moonKey.shadow.mapSize.set(isMobileGpu ? 512 : 1024, isMobileGpu ? 512 : 1024);
+    moonKey.shadow.camera.near = 5;
+    moonKey.shadow.camera.far = 160;
+    moonKey.shadow.camera.left = -45;
+    moonKey.shadow.camera.right = 45;
+    moonKey.shadow.camera.top = 45;
+    moonKey.shadow.camera.bottom = -45;
+    moonKey.shadow.bias = -0.0005;
+    moonKey.shadow.normalBias = 0.02;
 
     const applyQuality = () => {
       const q = settingsRef.current.graphicsQuality;
-      const maxDpr = q === 'high' ? 2 : q === 'medium' ? 1.35 : 0.9;
+      const shadowsOn = !isSoftwareGl && settingsRef.current.shadows;
+      const maxDpr = isMobileGpu
+        ? q === 'high'
+          ? 1.35
+          : q === 'medium'
+            ? 1.0
+            : 0.75
+        : q === 'high'
+          ? 2
+          : q === 'medium'
+            ? 1.35
+            : 0.9;
       renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxDpr));
       renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+      renderer.shadowMap.enabled = shadowsOn;
+      moonKey.castShadow = shadowsOn;
     };
+    applyQualityRef.current = applyQuality;
     applyQuality();
 
     const canvas = renderer.domElement;
@@ -178,29 +216,16 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x1a4259, 0.95);
     scene.add(hemiLight);
-
-    const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.85);
-    moonKey.position.set(-34, 48, -65);
-    moonKey.castShadow = !isSoftwareGl && settingsRef.current.shadows;
-    moonKey.shadow.mapSize.set(1024, 1024);
-    moonKey.shadow.camera.near = 5;
-    moonKey.shadow.camera.far = 160;
-    moonKey.shadow.camera.left = -45;
-    moonKey.shadow.camera.right = 45;
-    moonKey.shadow.camera.top = 45;
-    moonKey.shadow.camera.bottom = -45;
-    moonKey.shadow.bias = -0.0005;
-    moonKey.shadow.normalBias = 0.02;
     scene.add(moonKey);
 
-    const textures = createShipTextures(renderer.capabilities.getMaxAnisotropy());
+    const textures = createShipTextures(isMobileGpu ? 2 : renderer.capabilities.getMaxAnisotropy());
     let shipWorld: ShipWorldHandles = buildShipWorld(
       scene,
       textures,
       !isSoftwareGl && settingsRef.current.shadows,
       mapIdRef.current,
+      isMobileGpu,
     );
 
     // First-Person ViewModel (Officer Sleeves + Gloved Hands + Knife / Fuel Can / Wrench)
@@ -259,7 +284,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     vmFuelGroup.visible = false;
     viewModel.add(vmFuelGroup);
 
-    // 3. Calibration / Engineer Brass Wrench ViewModel
+    // 3. Calibration / Engineer Brass Wrench ViewModel (helm / radar / valves)
     const vmWrenchGroup = new THREE.Group();
     const wrenchArm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.28, 12), vmSleeveMat);
     wrenchArm.rotation.x = Math.PI / 2 - 0.3;
@@ -271,6 +296,52 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     vmWrenchGroup.add(wrenchBar);
     vmWrenchGroup.visible = false;
     viewModel.add(vmWrenchGroup);
+
+    // 4. Wires & Manifest Crimping Pliers + Animated Spark ViewModel
+    const vmWiresGroup = new THREE.Group();
+    const wireArmL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.048, 0.26, 12), vmSleeveMat);
+    wireArmL.rotation.set(Math.PI / 2 - 0.25, 0, -0.25);
+    wireArmL.position.set(-0.2, -0.25, -0.43);
+    vmWiresGroup.add(wireArmL);
+    const wireArmR = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.048, 0.26, 12), vmSleeveMat);
+    wireArmR.rotation.set(Math.PI / 2 - 0.25, 0, 0.25);
+    wireArmR.position.set(0.2, -0.25, -0.43);
+    vmWiresGroup.add(wireArmR);
+    const plierTip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.024, 0.14, 10), vmBrassMat);
+    plierTip.rotation.x = Math.PI / 2 - 0.2;
+    plierTip.position.set(0.07, -0.18, -0.56);
+    vmWiresGroup.add(plierTip);
+    const wireSparks: THREE.Mesh[] = [];
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const sparkGeo = new THREE.SphereGeometry(0.016, 8, 8);
+    for (let s = 0; s < 6; s++) {
+      const sp = new THREE.Mesh(sparkGeo, sparkMat);
+      vmWiresGroup.add(sp);
+      wireSparks.push(sp);
+    }
+    vmWiresGroup.visible = false;
+    viewModel.add(vmWiresGroup);
+
+    // 5. Medscan Handheld Biometric Scanner + Oscillating Laser ViewModel
+    const vmScannerGroup = new THREE.Group();
+    const scanArm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.28, 12), vmSleeveMat);
+    scanArm.rotation.x = Math.PI / 2 - 0.25;
+    scanArm.position.set(0.22, -0.25, -0.42);
+    vmScannerGroup.add(scanArm);
+    const scanBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.11, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.65 }),
+    );
+    scanBody.position.set(0.16, -0.17, -0.54);
+    vmScannerGroup.add(scanBody);
+    const scanLaser = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.24, 0.018),
+      new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    );
+    scanLaser.position.set(0.02, -0.15, -0.64);
+    vmScannerGroup.add(scanLaser);
+    vmScannerGroup.visible = false;
+    viewModel.add(vmScannerGroup);
 
     viewModel.visible = false;
     camera.add(viewModel);
@@ -293,6 +364,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         textures,
         !isSoftwareGl && settingsRef.current.shadows,
         nextMapId,
+        isMobileGpu,
       );
     };
 
@@ -461,7 +533,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     const _camGoal = new THREE.Vector3();
     const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
     let frameId = 0;
     let disposed = false;
 
@@ -575,8 +647,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     const tick = () => {
       if (disposed) return;
 
-      const dt = Math.min(0.05, clock.getDelta());
-      const elapsed = clock.getElapsedTime();
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const elapsed = timer.getElapsed();
       const currentMode = modeRef.current;
       const currentMapId = mapIdRef.current;
       const activeMap = getMapDefinition(currentMapId);
@@ -753,13 +826,25 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           vmSleeveMat.color.set(local.color);
 
           const showFuelAnim = local.alive && !local.inVent && taskMode === 'fuel';
+          const showWiresAnim =
+            local.alive && !local.inVent && (taskMode === 'wires' || taskMode === 'manifest');
+          const showScanAnim = local.alive && !local.inVent && taskMode === 'medscan';
           const showWrenchAnim =
-            local.alive && !local.inVent && taskMode !== null && taskMode !== 'fuel';
+            local.alive &&
+            !local.inVent &&
+            taskMode !== null &&
+            taskMode !== 'fuel' &&
+            taskMode !== 'wires' &&
+            taskMode !== 'manifest' &&
+            taskMode !== 'medscan';
           const showKnifeAnim =
             local.alive && !local.inVent && taskMode === null && local.team === 'imposter';
 
-          viewModel.visible = showFuelAnim || showWrenchAnim || showKnifeAnim;
+          viewModel.visible =
+            showFuelAnim || showWiresAnim || showScanAnim || showWrenchAnim || showKnifeAnim;
           vmFuelGroup.visible = showFuelAnim;
+          vmWiresGroup.visible = showWiresAnim;
+          vmScannerGroup.visible = showScanAnim;
           vmWrenchGroup.visible = showWrenchAnim;
           vmKnifeGroup.visible = showKnifeAnim;
 
@@ -774,6 +859,24 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
                 THREE.MathUtils.lerp(-0.56, -0.62, t),
               );
             });
+            viewModel.position.set(0, 0, 0);
+            viewModel.rotation.x = 0;
+          } else if (showWiresAnim) {
+            plierTip.rotation.z = Math.sin(elapsed * 8) * 0.18;
+            wireSparks.forEach((sp, idx) => {
+              const a = elapsed * 10 + idx * 1.1;
+              const r = 0.03 + ((elapsed * 3 + idx * 0.25) % 0.08);
+              sp.position.set(
+                Math.cos(a) * r * 0.8,
+                -0.16 + Math.sin(a * 1.3) * r * 0.7,
+                -0.62 + Math.cos(a * 0.7) * 0.02,
+              );
+            });
+            viewModel.position.set(0, 0, 0);
+            viewModel.rotation.x = 0;
+          } else if (showScanAnim) {
+            scanLaser.position.y = -0.15 + Math.sin(elapsed * 5.2) * 0.08;
+            scanBody.rotation.z = Math.sin(elapsed * 2.2) * 0.06;
             viewModel.position.set(0, 0, 0);
             viewModel.rotation.x = 0;
           } else if (showWrenchAnim) {
@@ -922,6 +1025,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       if (document.pointerLockElement === canvas) {
         document.exitPointerLock?.();
       }
+      timer.dispose();
       shipWorld.dispose();
       renderer.dispose();
       if (canvas.parentElement === container) {

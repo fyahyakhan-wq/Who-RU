@@ -37,11 +37,18 @@ import { GameHud } from './components/GameHud';
 import { voiceChat } from './engine/voiceChat';
 import { globalOnlineClient } from './engine/globalOnlineClient';
 import { TRANSLATIONS } from './i18n/translations';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, signInWithGoogleAccount, signOutAccount } from './firebase';
+import { loadOrCreateCloudProfile, saveCloudProfileUpdate } from './engine/cloudProfile';
 import {
+  discoverMobileLanHosts,
   getMobileLanIps,
   isMobileNativeHostAvailable,
+  openMobileHotspotSettings,
+  openMobileWifiSettings,
   startMobileLanHost,
 } from './engine/lanHostBridge';
+import type { DiscoveredLanHost } from './types/game';
 
 const SETTINGS_KEY = 'whoru_farfx_settings_v1';
 
@@ -51,9 +58,9 @@ const isTouchDevice =
 
 const DEFAULT_SETTINGS: GameSettings = {
   language: 'en',
-  graphicsQuality: 'high',
+  graphicsQuality: isTouchDevice ? 'medium' : 'high',
   fov: 75,
-  shadows: true,
+  shadows: !isTouchDevice,
   headBob: true,
   mouseSensitivity: 1.0,
   masterVolume: 0.75,
@@ -98,6 +105,15 @@ export default function App() {
   const [selectedMapId, setSelectedMapId] = useState<MapId>('sovereign');
   const activeMapIdRef = useRef<MapId>('sovereign');
 
+  // Firebase Auth + Cloud Progress Sync State
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const settingsRef = useRef<GameSettings>(settings);
+  settingsRef.current = settings;
+
   // Sync audio engine & localStorage whenever settings update
   useEffect(() => {
     soundEngine.updateSettings(settings);
@@ -112,17 +128,115 @@ export default function App() {
     profileRef.current = profile;
   }, [profile]);
 
-  const updateSettings = useCallback((patch: Partial<GameSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+  const scheduleCloudSave = useCallback(
+    (nextProfile: PlayerProfile, nextName: string, userOverride?: User | null) => {
+      const targetUser = userOverride ?? auth.currentUser;
+      if (!targetUser) return;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        void saveCloudProfileUpdate({
+          uid: targetUser.uid,
+          displayName: nextName,
+          photoUrl: targetUser.photoURL,
+          profile: nextProfile,
+        }).catch(() => {
+          // Structured error logged in handleFirestoreError
+        });
+      }, 1100);
+    },
+    [],
+  );
+
+  // Subscribe to Firebase Authentication & load cloud profile on sign-in
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) return;
+      setAuthBusy(true);
+      setAuthError(null);
+      void loadOrCreateCloudProfile({
+        uid: user.uid,
+        authDisplayName: user.displayName,
+        authPhotoUrl: user.photoURL,
+        localProfile: profileRef.current,
+        localName: settingsRef.current.playerName,
+      })
+        .then((res) => {
+          setProfile(res.profile);
+          savePlayerProfile(res.profile);
+          if (res.displayName) {
+            setSettings((prev) => ({ ...prev, playerName: res.displayName }));
+          }
+        })
+        .catch((err) => {
+          setAuthError(err instanceof Error ? err.message : 'Cloud sync failed');
+        })
+        .finally(() => {
+          setAuthBusy(false);
+        });
+    });
+    return () => {
+      unsub();
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
   }, []);
 
-  const updateProfile = useCallback((patch: Partial<PlayerProfile>) => {
-    setProfile((prev) => {
-      const next = { ...prev, ...patch };
-      savePlayerProfile(next);
-      return next;
-    });
+  const handleSignIn = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogleAccount();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled or failed.';
+      setAuthError(msg);
+    } finally {
+      setAuthBusy(false);
+    }
   }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signOutAccount();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const updateSettings = useCallback(
+    (patch: Partial<GameSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.playerName !== undefined && auth.currentUser) {
+          scheduleCloudSave(profileRef.current, next.playerName, auth.currentUser);
+        }
+        return next;
+      });
+    },
+    [scheduleCloudSave],
+  );
+
+  const updateProfile = useCallback(
+    (patch: Partial<PlayerProfile>) => {
+      setProfile((prev) => {
+        const next = { ...prev, ...patch };
+        savePlayerProfile(next);
+        if (auth.currentUser) {
+          scheduleCloudSave(next, settingsRef.current.playerName, auth.currentUser);
+        }
+        return next;
+      });
+    },
+    [scheduleCloudSave],
+  );
 
   // Live Match Mutable Refs (prevent tearing down WebGL on 60fps updates)
   const playersRef = useRef<PlayerState[]>([]);
@@ -172,9 +286,13 @@ export default function App() {
   const [serverBaseUrl, setServerBaseUrl] = useState('');
   const [lanIps, setLanIps] = useState<string[]>([]);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [discoveredHosts, setDiscoveredHosts] = useState<DiscoveredLanHost[]>([]);
+  const [scanningLan, setScanningLan] = useState(false);
   const [lobbyCode, setLobbyCode] = useState<string | null>(null);
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
   const [lobbyHostId, setLobbyHostId] = useState<string>('');
+  const [lobbyNoBots, setLobbyNoBots] = useState(false);
+  const [lobbyImposterIds, setLobbyImposterIds] = useState<string[]>([]);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [lobbyChat, setLobbyChat] = useState<ChatMessage[]>([]);
   const [micEnabled, setMicEnabled] = useState(false);
@@ -187,6 +305,28 @@ export default function App() {
     if (!trimmed) return '';
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
     return `http://${trimmed}`;
+  }, []);
+
+  const scanHotspotHosts = useCallback(async (): Promise<DiscoveredLanHost[]> => {
+    setScanningLan(true);
+    try {
+      let hosts: DiscoveredLanHost[] = [];
+      if (isMobileNativeHostAvailable()) {
+        hosts = await discoverMobileLanHosts();
+      } else {
+        const res = await fetch('/api/discover-hosts');
+        if (res.ok) {
+          const data = (await res.json()) as { hosts?: DiscoveredLanHost[] };
+          hosts = Array.isArray(data?.hosts) ? data.hosts : [];
+        }
+      }
+      setDiscoveredHosts(hosts);
+      return hosts;
+    } catch {
+      return [];
+    } finally {
+      setScanningLan(false);
+    }
   }, []);
 
   const fetchRoomsAndLan = useCallback(async (overrideUrl?: string) => {
@@ -209,34 +349,52 @@ export default function App() {
         });
     }
 
-    // 2. Refresh LAN / Hotspot IPs & Local Rooms
+    // 2. Discover Mobile Hotspot / LAN Hosts on the current Wi-Fi in parallel
+    const discoverPromise = scanHotspotHosts();
+
+    // 3. Refresh LAN / Hotspot IPs & Local Rooms
+    let localRooms: PublicRoomSummary[] = [];
     if (!targetUrl.trim() && isMobileNativeHostAvailable()) {
       const ips = await getMobileLanIps();
       setLanIps(ips);
-      return;
+    } else {
+      try {
+        const origin = getApiOrigin(targetUrl);
+        const [netRes, roomRes] = await Promise.all([
+          fetch(`${origin}/api/network-info`),
+          fetch(`${origin}/api/rooms`),
+        ]);
+        if (netRes.ok) {
+          const netData = await netRes.json();
+          setLanIps(netData.lanIps || []);
+        }
+        if (roomRes.ok) {
+          const rData = await roomRes.json();
+          localRooms = (rData.rooms || []) as PublicRoomSummary[];
+        }
+      } catch {
+        if (targetUrl.trim()) {
+          setLobbyError(
+            'Unable to reach Hotspot host. Check Hotspot Wi-Fi and IP:3000.',
+          );
+        }
+      }
     }
-    try {
-      const origin = getApiOrigin(targetUrl);
-      const [netRes, roomRes] = await Promise.all([
-        fetch(`${origin}/api/network-info`),
-        fetch(`${origin}/api/rooms`),
-      ]);
-      if (netRes.ok) {
-        const netData = await netRes.json();
-        setLanIps(netData.lanIps || []);
-      }
-      if (roomRes.ok) {
-        const rData = await roomRes.json();
-        setPublicRooms(rData.rooms || []);
-      }
-    } catch {
-      if (targetUrl.trim()) {
-        setLobbyError(
-          'Unable to reach Hotspot host. Check Hotspot Wi-Fi and IP:3000.',
-        );
+
+    const hosts = await discoverPromise;
+    const merged: PublicRoomSummary[] = [...localRooms];
+    const seen = new Set(localRooms.map((r) => `${r.code}@${r.hostUrl || 'local'}`));
+    for (const h of hosts) {
+      for (const r of h.rooms || []) {
+        const key = `${r.code}@${h.url}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push({ ...r, hostUrl: h.url, hostIp: h.ip });
+        }
       }
     }
-  }, [getApiOrigin, serverBaseUrl]);
+    setPublicRooms(merged);
+  }, [getApiOrigin, serverBaseUrl, scanHotspotHosts]);
 
   // Watch browser/device internet online/offline events
   useEffect(() => {
@@ -472,6 +630,7 @@ export default function App() {
         config.imposterCount,
         undefined,
         config.rolePreference || 'random',
+        config.specificRolePreference || 'random',
       );
 
       const usedColors = new Set<string>([profile.skinColor.toLowerCase()]);
@@ -550,14 +709,14 @@ export default function App() {
         return;
       }
 
-      // LAN / Hotspot mode
+      // LAN / Hotspot mode (when hosting on mobile APK, always start local mobile host server & refresh hotspot IPs)
       try {
         setLobbyError(null);
         globalOnlineClient.leaveOnlineRoom();
         activeTransportRef.current = 'lan';
         setActiveTransport('lan');
         let targetBase: string | undefined;
-        if (isMobileNativeHostAvailable() && !serverBaseUrl.trim()) {
+        if (isMobileNativeHostAvailable()) {
           const started = await startMobileLanHost(3000);
           if (started) {
             targetBase = started.baseUrl;
@@ -573,6 +732,7 @@ export default function App() {
           hatId: profile.hatId,
           visorId: profile.visorId,
           mode: 'lan',
+          mapId: selectedMapId,
         });
       } catch {
         setLobbyError('Could not start LAN / Hotspot server.');
@@ -581,7 +741,6 @@ export default function App() {
     [
       ensureWebSocket,
       safeSendWs,
-      serverBaseUrl,
       settings.language,
       settings.playerName,
       profile.skinColor,
@@ -592,7 +751,7 @@ export default function App() {
   );
 
   const handleJoinRoom = useCallback(
-    async (code: string, targetMode: 'lan' | 'online' = 'online') => {
+    async (code: string, targetMode: 'lan' | 'online' = 'online', overrideHostUrl?: string) => {
       const tr = TRANSLATIONS[settings.language];
       if (targetMode === 'online') {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -626,32 +785,72 @@ export default function App() {
         return;
       }
 
-      // LAN / Hotspot join
+      // LAN / Hotspot join (auto-discovers Mobile Hotspot hosts if URL isn't entered manually)
       try {
         setLobbyError(null);
         globalOnlineClient.leaveOnlineRoom();
         activeTransportRef.current = 'lan';
         setActiveTransport('lan');
-        if (isMobileNativeHostAvailable() && !serverBaseUrl.trim()) {
-          setLobbyError('Enter Host Hotspot IP (e.g. 192.168.43.1:3000) and tap Connect first.');
-          return;
+        const cleanCode = code.trim().toUpperCase();
+
+        let connectUrl = overrideHostUrl?.trim() || '';
+        if (!connectUrl) {
+          const matchedPublic = publicRooms.find(
+            (r) => r.code.toUpperCase() === cleanCode && r.hostUrl,
+          );
+          if (matchedPublic?.hostUrl) {
+            connectUrl = matchedPublic.hostUrl;
+          } else if (serverBaseUrl.trim() && !/^http:\/\/127\.0\.0\.1:3000\/?$/i.test(serverBaseUrl.trim())) {
+            connectUrl = serverBaseUrl.trim();
+          } else {
+            const hosts = discoveredHosts.length > 0 ? discoveredHosts : await scanHotspotHosts();
+            const matchByRoom = hosts.find((h) =>
+              h.rooms?.some((r) => r.code.toUpperCase() === cleanCode),
+            );
+            if (matchByRoom) {
+              connectUrl = matchByRoom.url;
+            } else if (hosts.length === 1 && hosts[0].rooms?.length > 0) {
+              connectUrl = hosts[0].url;
+            }
+          }
         }
-        await ensureWebSocket();
+
+        if (connectUrl) {
+          setServerBaseUrl(connectUrl);
+          await ensureWebSocket(connectUrl);
+        } else if (isMobileNativeHostAvailable()) {
+          setLobbyError(
+            settings.language === 'ur'
+              ? 'Host ka Hotspot Wi-Fi connect karein aur Scan Hotspot dabayein (ya IP:3000 likhein).'
+              : 'Connect to the Host Hotspot Wi-Fi and tap Scan Hotspot (or enter IP:3000).',
+          );
+          return;
+        } else {
+          await ensureWebSocket();
+        }
+
         safeSendWs({
           type: 'room:join',
-          code,
+          code: cleanCode,
           name: settings.playerName || 'Sailor',
           color: profile.skinColor,
           hatId: profile.hatId,
           visorId: profile.visorId,
         });
       } catch {
-        setLobbyError('Could not connect to LAN game server.');
+        setLobbyError(
+          settings.language === 'ur'
+            ? 'Hotspot/LAN host se connect nahi ho saka. Wi-Fi aur IP:3000 check karein.'
+            : 'Could not connect to Hotspot/LAN host. Check Wi-Fi and IP:3000.',
+        );
       }
     },
     [
+      discoveredHosts,
       ensureWebSocket,
+      publicRooms,
       safeSendWs,
+      scanHotspotHosts,
       serverBaseUrl,
       settings.language,
       settings.playerName,
@@ -671,18 +870,65 @@ export default function App() {
     }
     setLobbyCode(null);
     setLobbyPlayers([]);
+    setLobbyImposterIds([]);
     setPhase('multiplayer_hub');
     void fetchRoomsAndLan();
   }, [fetchRoomsAndLan, safeSendWs]);
 
+  const handleToggleNoBots = useCallback(
+    (nextNoBots: boolean) => {
+      setLobbyNoBots(nextNoBots);
+      setLobbyError(null);
+      if (nextNoBots && lobbyPlayers.length < 7) {
+        setLobbyImposterIds((prev) => prev.slice(0, 1));
+      }
+      safeSendWs({ type: 'room:settings', noBots: nextNoBots });
+    },
+    [lobbyPlayers.length, safeSendWs],
+  );
+
+  const handleToggleImposterPick = useCallback(
+    (playerId: string) => {
+      if (playerId === '__random__') {
+        setLobbyImposterIds([]);
+        return;
+      }
+      const maxImp = lobbyNoBots ? (lobbyPlayers.length >= 7 ? 2 : 1) : 2;
+      setLobbyImposterIds((prev) => {
+        if (prev.includes(playerId)) {
+          return prev.filter((id) => id !== playerId);
+        }
+        if (maxImp <= 1) {
+          return [playerId];
+        }
+        if (prev.length >= maxImp) {
+          return [...prev.slice(prev.length - maxImp + 1), playerId];
+        }
+        return [...prev, playerId];
+      });
+    },
+    [lobbyNoBots, lobbyPlayers.length],
+  );
+
   const handleLaunchMultiplayer = useCallback(() => {
-    const humanIds = lobbyPlayers.map((p) => p.id);
-    const totalNeeded = 10;
-    const allIds = [...humanIds];
-    for (let i = humanIds.length; i < totalNeeded; i++) {
-      allIds.push(`bot_${i}`);
+    const tr = TRANSLATIONS[settings.language];
+    if (lobbyNoBots && lobbyPlayers.length < 3) {
+      setLobbyError(tr.need3PlayersWarn);
+      return;
     }
-    const roleMap = assignRoles(allIds, 2);
+
+    const humanIds = lobbyPlayers.map((p) => p.id);
+    const allIds = [...humanIds];
+    if (!lobbyNoBots) {
+      const totalNeeded = 10;
+      for (let i = humanIds.length; i < totalNeeded; i++) {
+        allIds.push(`bot_${i}`);
+      }
+    }
+    const validForced = lobbyImposterIds.filter((id) => allIds.includes(id));
+    const impCount =
+      validForced.length > 0 ? validForced.length : lobbyNoBots ? (allIds.length >= 7 ? 2 : 1) : 2;
+    const roleMap = assignRoles(allIds, impCount, undefined, 'random', 'random', validForced);
     const assignments = allIds.map((id, idx) => {
       const lp = lobbyPlayers.find((p) => p.id === id);
       const pal = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
@@ -707,7 +953,7 @@ export default function App() {
       mapId: selectedMapId,
       seed: Date.now(),
     });
-  }, [lobbyPlayers, selectedMapId, safeSendWs]);
+  }, [lobbyImposterIds, lobbyNoBots, lobbyPlayers, selectedMapId, settings.language, safeSendWs]);
 
   // Transition from Intro Cinematic -> Role Reveal -> Playing
   const handleIntroComplete = useCallback(() => {
@@ -730,6 +976,14 @@ export default function App() {
         isMultiplayer: isMultiplayerRef.current,
       });
       setProfile(updatedProfile);
+      if (auth.currentUser) {
+        void saveCloudProfileUpdate({
+          uid: auth.currentUser.uid,
+          displayName: settingsRef.current.playerName,
+          photoUrl: auth.currentUser.photoURL,
+          profile: updatedProfile,
+        }).catch(() => {});
+      }
       setGameOver({ ...summary, xpReward: reward });
       setPhase('gameover');
     },
@@ -901,6 +1155,8 @@ export default function App() {
         setLobbyCode(String(msg.code));
         wsClientIdRef.current = String(msg.clientId);
         setLobbyHostId(String(msg.hostId));
+        setLobbyNoBots(Boolean(msg.noBots));
+        setLobbyImposterIds([]);
         const list = (msg.players as LobbyPlayer[]) || [];
         setLobbyPlayers(list);
         voiceChat.syncPeers(
@@ -909,10 +1165,13 @@ export default function App() {
         );
         setLobbyChat([]);
         setPhase('lobby');
+      } else if (type === 'room:settings') {
+        setLobbyNoBots(Boolean(msg.noBots));
       } else if (type === 'room:players') {
         setLobbyHostId(String(msg.hostId));
         const list = (msg.players as LobbyPlayer[]) || [];
         setLobbyPlayers(list);
+        setLobbyImposterIds((prev) => prev.filter((id) => list.some((p) => p.id === id)));
         voiceChat.syncPeers(
           list.map((p) => p.id),
           wsClientIdRef.current,
@@ -1363,9 +1622,10 @@ export default function App() {
         activeTaskType={phase === 'playing' && activeTask ? activeTask.type : null}
       />
 
-      {/* Splash, Main Menu, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
+      {/* Splash, Main Menu, Profile, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
       {(phase === 'splash' ||
         phase === 'menu' ||
+        phase === 'profile' ||
         phase === 'singleplayer_setup' ||
         phase === 'wardrobe' ||
         phase === 'multiplayer_hub' ||
@@ -1376,6 +1636,12 @@ export default function App() {
           phase={phase}
           settings={settings}
           profile={profile}
+          authUser={authUser}
+          authReady={authReady}
+          authBusy={authBusy}
+          authError={authError}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
           selectedMapId={selectedMapId}
           onSelectMap={(mapId) => {
             setSelectedMapId(mapId);
@@ -1390,6 +1656,9 @@ export default function App() {
           onStartSingleplayer={handleStartSingleplayer}
           lanIps={lanIps}
           publicRooms={publicRooms}
+          discoveredHosts={discoveredHosts}
+          scanningLan={scanningLan}
+          isNativeMobileHost={isMobileNativeHostAvailable()}
           globalRooms={globalRooms}
           isOnlineNet={isOnlineNet}
           globalCloudReady={globalCloudReady}
@@ -1398,9 +1667,16 @@ export default function App() {
           serverBaseUrl={serverBaseUrl}
           onChangeServerUrl={handleChangeServerUrl}
           onRefreshRooms={() => void fetchRoomsAndLan()}
+          onScanHotspot={() => void fetchRoomsAndLan()}
+          onOpenHotspotSettings={() => void openMobileHotspotSettings()}
+          onOpenWifiSettings={() => void openMobileWifiSettings()}
           lobbyCode={lobbyCode}
           lobbyPlayers={lobbyPlayers}
           isLobbyHost={lobbyHostId === wsClientIdRef.current}
+          lobbyNoBots={lobbyNoBots}
+          onToggleNoBots={handleToggleNoBots}
+          lobbyImposterIds={lobbyImposterIds}
+          onToggleImposterPick={handleToggleImposterPick}
           lobbyError={lobbyError}
           lobbyChat={lobbyChat}
           onCreateRoom={handleCreateRoom}
@@ -1476,6 +1752,7 @@ export default function App() {
           }
           setLobbyCode(null);
           setLobbyPlayers([]);
+          setLobbyImposterIds([]);
           setPhase('menu');
         }}
         isMultiplayer={isMultiplayerRef.current}

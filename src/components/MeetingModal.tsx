@@ -39,21 +39,21 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   const canVote = Boolean(local?.alive) && meeting.phase === 'voting' && !hasVoted;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 px-4 py-6">
-      <div className="w-full max-w-5xl bg-[#0c1320] border border-[#d4a353]/40 rounded-xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 px-2.5 sm:px-4 py-2 sm:py-6">
+      <div className="w-full max-w-5xl bg-[#0c1320] border border-[#d4a353]/40 rounded-xl overflow-hidden flex flex-col max-h-[94dvh]">
         {/* Header */}
-        <div className="px-6 py-4 bg-[#070b12] border-b border-white/10 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="px-4 py-2.5 sm:px-6 sm:py-4 bg-[#070b12] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             {meeting.reason === 'body' ? (
-              <Skull className="w-6 h-6 text-rose-500" />
+              <Skull className="w-5 h-5 sm:w-6 sm:h-6 text-rose-500 shrink-0" />
             ) : (
-              <Bell className="w-6 h-6 text-[#d4a353]" />
+              <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-[#d4a353] shrink-0" />
             )}
             <div>
-              <h2 className="font-display text-xl font-bold text-white">
+              <h2 className="font-display text-base sm:text-xl font-bold text-white">
                 {meeting.reason === 'body' ? t.bodyFound : t.meetingCalled}
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] sm:text-xs text-slate-400">
                 {meeting.reason === 'body'
                   ? `${meeting.callerName} discovered ${meeting.victimName}`
                   : `${meeting.callerName} rang the Grand Saloon Bell`}
@@ -61,7 +61,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             {isMultiplayer && (
               <button
                 type="button"
@@ -95,9 +95,9 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
         )}
 
         {/* Main 2-Column Body: Player Voting Roster + Saloon Chat */}
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
+        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-y-auto md:overflow-hidden">
           {/* Player Roster */}
-          <div className="md:col-span-7 p-5 overflow-y-auto space-y-3 border-b md:border-b-0 md:border-r border-white/10">
+          <div className="md:col-span-7 p-3.5 sm:p-5 md:overflow-y-auto space-y-2.5 sm:space-y-3 border-b md:border-b-0 md:border-r border-white/10">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {players.map((p) => {
                 const voteCount = Object.entries(meeting.votes).reduce((acc, [voterId, target]) => {
@@ -185,8 +185,8 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
           </div>
 
           {/* Debate Chat */}
-          <div className="md:col-span-5 flex flex-col bg-[#080c14] h-72 md:h-auto">
-            <div className="px-4 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-300">
+          <div className="md:col-span-5 flex flex-col bg-[#080c14] min-h-[210px] md:min-h-0 md:h-auto">
+            <div className="px-4 py-2 border-b border-white/10 text-xs font-semibold text-slate-300">
               {t.discussChat}
             </div>
             <div className="flex-1 p-4 overflow-y-auto space-y-2.5 text-xs">

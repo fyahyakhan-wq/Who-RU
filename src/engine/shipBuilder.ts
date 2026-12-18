@@ -21,6 +21,7 @@ export function buildShipWorld(
   textures: ShipTextures,
   shadowsEnabled: boolean,
   mapId: MapId = 'sovereign',
+  isMobile = false,
 ): ShipWorldHandles {
   const mapDef = getMapDefinition(mapId);
   const worldRoot = new THREE.Group();
@@ -96,14 +97,22 @@ export function buildShipWorld(
     roughness: 0.92,
     metalness: 0.02,
   });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xbae6fd,
-    roughness: 0.06,
-    metalness: 0.12,
-    transparent: true,
-    opacity: 0.34,
-    clearcoat: 1.0,
-  });
+  const glassMat = isMobile
+    ? new THREE.MeshStandardMaterial({
+        color: 0xbae6fd,
+        roughness: 0.12,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.34,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xbae6fd,
+        roughness: 0.06,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.34,
+        clearcoat: 1.0,
+      });
   const warmGlowMat = new THREE.MeshBasicMaterial({
     color: mapId === 'submersible' ? 0x67e8f9 : 0xffd27d,
   });
@@ -135,19 +144,30 @@ export function buildShipWorld(
   worldRoot.add(skyDome);
 
   const oceanUniforms = { uTime: { value: 0 } };
-  const oceanGeo = new THREE.PlaneGeometry(560, 560, 120, 120);
+  const oceanSegs = isMobile ? 64 : 120;
+  const oceanGeo = new THREE.PlaneGeometry(560, 560, oceanSegs, oceanSegs);
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanMat = new THREE.MeshPhysicalMaterial({
-    color: mapDef.oceanColor,
-    bumpMap: textures.waterBump,
-    bumpScale: 0.42,
-    roughness: mapId === 'submersible' ? 0.3 : 0.1,
-    metalness: mapId === 'submersible' ? 0.38 : 0.56,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
-    emissive: mapId === 'submersible' ? 0x052c47 : 0x073b58,
-    emissiveIntensity: 0.34,
-  });
+  const oceanMat = isMobile
+    ? new THREE.MeshStandardMaterial({
+        color: mapDef.oceanColor,
+        bumpMap: textures.waterBump,
+        bumpScale: 0.36,
+        roughness: mapId === 'submersible' ? 0.32 : 0.16,
+        metalness: mapId === 'submersible' ? 0.35 : 0.5,
+        emissive: mapId === 'submersible' ? 0x052c47 : 0x073b58,
+        emissiveIntensity: 0.36,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: mapDef.oceanColor,
+        bumpMap: textures.waterBump,
+        bumpScale: 0.42,
+        roughness: mapId === 'submersible' ? 0.3 : 0.1,
+        metalness: mapId === 'submersible' ? 0.38 : 0.56,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        emissive: mapId === 'submersible' ? 0x052c47 : 0x073b58,
+        emissiveIntensity: 0.34,
+      });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
     shader.vertexShader =
@@ -798,7 +818,14 @@ export function buildShipWorld(
   // Lighting Rig (Warm saloon lanterns + moonlit deck lamps)
   const mainSaloonCol =
     mapId === 'submersible' ? 0x67e8f9 : mapId === 'galleon' ? 0xffb347 : 0xffdf9e;
-  const addCeilingLamp = (x: number, y: number, z: number, col: number, intensity = 26) => {
+  const addCeilingLamp = (
+    x: number,
+    y: number,
+    z: number,
+    col: number,
+    intensity = 26,
+    attachLight = true,
+  ) => {
     const fixture = new THREE.Group();
     fixture.position.set(x, y + 0.42, z);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 0.22, 12), brassMat);
@@ -808,14 +835,16 @@ export function buildShipWorld(
     fixture.add(bulb);
     shipGroup.add(fixture);
 
-    const pLight = new THREE.PointLight(col, intensity, 28, 1.35);
-    pLight.position.set(x, y, z);
-    shipGroup.add(pLight);
-    interiorLights.push(pLight);
+    if (attachLight) {
+      const pLight = new THREE.PointLight(col, intensity, isMobile ? 36 : 28, 1.35);
+      pLight.position.set(x, y, z);
+      shipGroup.add(pLight);
+      interiorLights.push(pLight);
+    }
   };
 
-  [-4.0, 4.0].forEach((cz) => {
-    addCeilingLamp(0, 3.2, cz, mainSaloonCol, 30);
+  [-4.0, 4.0].forEach((cz, idx) => {
+    addCeilingLamp(0, 3.2, cz, mainSaloonCol, 30, !isMobile || idx === 0);
   });
 
   const roomLights: Array<[number, number, number, number]> = [
@@ -832,16 +861,21 @@ export function buildShipWorld(
     [-21.5, 3.2, 10.0, 0xffd27d],
     [21.5, 3.2, 10.0, 0xffd27d],
   ];
-  roomLights.forEach(([x, y, z, col]) => {
-    addCeilingLamp(x, y, z, col, 24);
+  roomLights.forEach(([x, y, z, col], idx) => {
+    // On mobile GPUs keep 4 strategic room lights (+ 1 saloon light = 5 dynamic lights total) while keeping every fixture visible
+    const attach = !isMobile || idx === 0 || idx === 1 || idx === 4 || idx === 5;
+    addCeilingLamp(x, y, z, col, isMobile ? 28 : 24, attach);
   });
 
-  [
-    [0, 3.6, 0],
-    [0, 3.6, 26],
-    [0, 3.6, -28],
-  ].forEach(([x, y, z]) => {
-    const al = new THREE.PointLight(0xef4444, 0, 28, 1.4);
+  const alarmPositions = isMobile
+    ? ([[0, 3.6, 0]] as const)
+    : ([
+        [0, 3.6, 0],
+        [0, 3.6, 26],
+        [0, 3.6, -28],
+      ] as const);
+  alarmPositions.forEach(([x, y, z]) => {
+    const al = new THREE.PointLight(0xef4444, 0, isMobile ? 40 : 28, 1.4);
     al.position.set(x, y, z);
     shipGroup.add(al);
     alarmLights.push(al);

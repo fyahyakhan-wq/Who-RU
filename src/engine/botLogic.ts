@@ -16,10 +16,32 @@ export function assignRoles(
   imposterCount: number,
   seedRandom?: () => number,
   localPreference: 'random' | 'crewmate' | 'imposter' = 'random',
+  specificRolePreference: 'random' | RoleId = 'random',
+  forcedImposterIds?: string[],
 ): Record<string, { role: RoleId; team: 'crewmate' | 'imposter' }> {
   const rand = seedRandom || Math.random;
   const impCount = Math.min(Math.max(1, imposterCount), Math.max(1, Math.floor(playerIds.length / 3)));
   const result: Record<string, { role: RoleId; team: 'crewmate' | 'imposter' }> = {};
+
+  if (forcedImposterIds && forcedImposterIds.length > 0) {
+    const validForced = Array.from(new Set(forcedImposterIds)).filter((id) => playerIds.includes(id));
+    if (validForced.length > 0) {
+      const forcedSet = new Set(validForced);
+      const shuffledImpRoles = [...IMPOSTER_ROLES].sort(() => rand() - 0.5);
+      validForced.forEach((id, idx) => {
+        result[id] = {
+          role: shuffledImpRoles[idx % shuffledImpRoles.length],
+          team: 'imposter',
+        };
+      });
+      const crewIds = playerIds.filter((id) => !forcedSet.has(id)).sort(() => rand() - 0.5);
+      crewIds.forEach((id, idx) => {
+        const role = idx < CREW_ROLES.length ? CREW_ROLES[idx] : 'navigator';
+        result[id] = { role, team: 'crewmate' };
+      });
+      return result;
+    }
+  }
 
   if (localPreference !== 'random' && playerIds.length > 0) {
     const localId = playerIds[0];
@@ -28,10 +50,14 @@ export function assignRoles(
     if (localPreference === 'imposter') {
       const impIds = [localId, ...others.slice(0, Math.max(0, impCount - 1))];
       const crewIds = others.slice(Math.max(0, impCount - 1));
+      const chosenImpRole =
+        specificRolePreference !== 'random' && IMPOSTER_ROLES.includes(specificRolePreference)
+          ? specificRolePreference
+          : IMPOSTER_ROLES[Math.floor(rand() * IMPOSTER_ROLES.length)];
       impIds.forEach((id, idx) => {
         const pickRole =
           idx === 0
-            ? IMPOSTER_ROLES[Math.floor(rand() * IMPOSTER_ROLES.length)]
+            ? chosenImpRole
             : IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length];
         result[id] = { role: pickRole, team: 'imposter' };
       });
@@ -45,13 +71,17 @@ export function assignRoles(
     if (localPreference === 'crewmate') {
       const impIds = others.slice(0, impCount);
       const crewIds = [localId, ...others.slice(impCount)];
+      const chosenCrewRole =
+        specificRolePreference !== 'random' && CREW_ROLES.includes(specificRolePreference)
+          ? specificRolePreference
+          : CREW_ROLES[Math.floor(rand() * CREW_ROLES.length)];
       impIds.forEach((id, idx) => {
         result[id] = { role: IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length], team: 'imposter' };
       });
       crewIds.forEach((id, idx) => {
         const role =
           idx === 0
-            ? CREW_ROLES[Math.floor(rand() * CREW_ROLES.length)]
+            ? chosenCrewRole
             : idx < CREW_ROLES.length
               ? CREW_ROLES[idx]
               : 'navigator';

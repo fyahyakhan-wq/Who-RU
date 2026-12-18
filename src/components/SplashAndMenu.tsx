@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Anchor,
   Award,
   Bot,
   Check,
+  Cloud,
   Copy,
   Download,
   Globe,
   Lock,
+  LogIn,
+  LogOut,
   Map as MapIcon,
   Mic,
   MicOff,
@@ -18,6 +22,8 @@ import {
   RefreshCw,
   Send,
   Settings,
+  ShieldAlert,
+  User as UserIcon,
   Users,
   Volume2,
   Wifi,
@@ -25,11 +31,13 @@ import {
 } from 'lucide-react';
 import type {
   ChatMessage,
+  DiscoveredLanHost,
   GameSettings,
   LobbyPlayer,
   MapId,
   MatchConfig,
   PublicRoomSummary,
+  RoleId,
   ScreenPhase,
 } from '../types/game';
 import { ROLES } from '../types/game';
@@ -52,6 +60,12 @@ interface SplashAndMenuProps {
   phase: ScreenPhase;
   settings: GameSettings;
   profile: PlayerProfile;
+  authUser: User | null;
+  authReady: boolean;
+  authBusy: boolean;
+  authError: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
   selectedMapId: MapId;
   onSelectMap: (mapId: MapId) => void;
   onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
@@ -61,6 +75,9 @@ interface SplashAndMenuProps {
   // Multiplayer props
   lanIps: string[];
   publicRooms: PublicRoomSummary[];
+  discoveredHosts: DiscoveredLanHost[];
+  scanningLan: boolean;
+  isNativeMobileHost: boolean;
   globalRooms: PublicRoomSummary[];
   isOnlineNet: boolean;
   globalCloudReady: boolean;
@@ -69,13 +86,20 @@ interface SplashAndMenuProps {
   serverBaseUrl: string;
   onChangeServerUrl: (url: string) => void;
   onRefreshRooms: () => void;
+  onScanHotspot: () => void;
+  onOpenHotspotSettings: () => void;
+  onOpenWifiSettings: () => void;
   lobbyCode: string | null;
   lobbyPlayers: LobbyPlayer[];
   isLobbyHost: boolean;
+  lobbyNoBots: boolean;
+  onToggleNoBots: (noBots: boolean) => void;
+  lobbyImposterIds: string[];
+  onToggleImposterPick: (playerId: string) => void;
   lobbyError: string | null;
   lobbyChat: ChatMessage[];
   onCreateRoom: (mode: 'lan' | 'online') => void;
-  onJoinRoom: (code: string, targetMode?: 'lan' | 'online') => void;
+  onJoinRoom: (code: string, targetMode?: 'lan' | 'online', hostUrl?: string) => void;
   onLeaveRoom: () => void;
   onSendLobbyChat: (text: string) => void;
   onLaunchMultiplayer: () => void;
@@ -90,6 +114,12 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   phase,
   settings,
   profile,
+  authUser,
+  authReady,
+  authBusy,
+  authError,
+  onSignIn,
+  onSignOut,
   selectedMapId,
   onSelectMap,
   onUpdateProfile,
@@ -98,6 +128,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   onStartSingleplayer,
   lanIps,
   publicRooms,
+  discoveredHosts,
+  scanningLan,
+  isNativeMobileHost,
   globalRooms,
   isOnlineNet,
   globalCloudReady,
@@ -106,9 +139,16 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   serverBaseUrl,
   onChangeServerUrl,
   onRefreshRooms,
+  onScanHotspot,
+  onOpenHotspotSettings,
+  onOpenWifiSettings,
   lobbyCode,
   lobbyPlayers,
   isLobbyHost,
+  lobbyNoBots,
+  onToggleNoBots,
+  lobbyImposterIds,
+  onToggleImposterPick,
   lobbyError,
   lobbyChat,
   onCreateRoom,
@@ -131,6 +171,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [spImposters, setSpImposters] = useState(2);
   const [spDiff, setSpDiff] = useState<'casual' | 'smart' | 'ruthless'>('smart');
   const [spRolePref, setSpRolePref] = useState<'random' | 'crewmate' | 'imposter'>('random');
+  const [spSpecificRole, setSpSpecificRole] = useState<'random' | RoleId>('random');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
@@ -206,7 +247,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center px-4 sm:px-8 py-6 overflow-y-auto pointer-events-none">
+    <div className="fixed inset-0 z-20 flex items-start sm:items-center justify-center px-3 sm:px-8 py-3 sm:py-6 overflow-y-auto pointer-events-none h-[100dvh]">
       {/* Main Menu cinematic ocean voyage photograph + measured contrast scrim */}
       {!bgFailed && (
         <img
@@ -225,17 +266,56 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         }`}
       />
 
-      <div className={`relative z-10 w-full pointer-events-auto my-auto ${phase === 'menu' ? 'max-w-md mx-auto' : 'max-w-xl mx-auto'}`}>
+      {/* Top-Left Profile & Account Shortcut on Main Menu */}
+      {phase === 'menu' && (
+        <button
+          type="button"
+          onClick={() => {
+            clickSfx();
+            onNavigate('profile');
+          }}
+          className="fixed top-2.5 left-2.5 sm:top-4 sm:left-4 z-30 pointer-events-auto flex items-center gap-2 sm:gap-2.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg text-left hover:bg-white/10 transition-colors"
+        >
+          {authUser?.photoURL ? (
+            <img
+              src={authUser.photoURL}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#d4a353]/70 object-cover"
+            />
+          ) : (
+            <div
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#d4a353]/70 flex items-center justify-center"
+              style={{ backgroundColor: profile.skinColor }}
+            >
+              <UserIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white drop-shadow" />
+            </div>
+          )}
+          <div className="leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] sm:text-xs font-bold text-[#f4efe6] truncate max-w-[96px] sm:max-w-[120px]">
+                {settings.playerName || 'Captain'}
+              </span>
+              {authUser && <Cloud className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />}
+            </div>
+            <span className="text-[10px] sm:text-[11px] text-[#d4a353] font-medium block">
+              {t.profileBtn} · Lv.{lvInfo.level}
+            </span>
+          </div>
+        </button>
+      )}
+
+      <div className={`relative z-10 w-full pointer-events-auto my-auto ${phase === 'menu' ? 'max-w-md mx-auto pt-11 sm:pt-4' : 'max-w-xl mx-auto'}`}>
         {phase === 'menu' && (
-          <div className="space-y-5 flex flex-col items-center text-center bg-[#080f1c]/75 backdrop-blur-md border border-white/12 rounded-2xl p-6 sm:p-8 shadow-2xl">
-            <div className="w-full">
-              <p className="text-xs font-semibold tracking-[0.22em] text-[#d4a353] mb-1.5">
+          <div className="space-y-3 sm:space-y-5 flex flex-col items-center text-center p-2 sm:p-6">
+            <div className="w-full drop-shadow-[0_4px_16px_rgba(0,0,0,0.92)]">
+              <p className="text-[10px] sm:text-xs font-semibold tracking-[0.22em] text-[#d4a353] mb-1">
                 FARFX GAMES · S.S. SOVEREIGN · v{updater.currentVersion}
               </p>
-              <h1 className="font-display text-5xl md:text-6xl font-extrabold text-[#f4efe6] tracking-tight leading-none">
+              <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-extrabold text-[#f4efe6] tracking-tight leading-none">
                 {t.gameTitle}
               </h1>
-              <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-sm mx-auto leading-relaxed">
+              <p className="mt-1.5 sm:mt-2.5 text-xs sm:text-base text-slate-200 max-w-sm mx-auto leading-relaxed">
                 {t.tagline}
               </p>
             </div>
@@ -313,45 +393,34 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             )}
 
-            {/* Player XP & Rank Progress Card */}
-            <div className="w-full bg-[#0c1320]/95 border border-[#d4a353]/30 rounded-xl p-3.5 space-y-2 text-left">
+            {/* Minimal Unboxed XP Line */}
+            <div className="w-full max-w-xs space-y-1 text-left drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
               <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 font-bold text-[#f4efe6]">
-                  <span
-                    className="w-3.5 h-3.5 rounded-sm border border-white/30"
-                    style={{ backgroundColor: profile.skinColor }}
-                  />
-                  {settings.playerName || 'Captain'} · Lv.{lvInfo.level}
+                <span className="font-bold text-[#f4efe6]">
+                  Lv.{lvInfo.level} · {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
                 </span>
-                <span className="text-[#d4a353] font-semibold">
-                  {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
-                </span>
+                <span className="text-[#d4a353] font-mono-tabular">{profile.xp} XP</span>
               </div>
-              <div className="w-full h-1.5 bg-[#070b12] rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-[#d4a353] transition-all duration-300"
                   style={{ width: `${lvInfo.progressPct}%` }}
                 />
               </div>
-              <div className="flex justify-between text-[11px] text-slate-400 font-mono-tabular">
-                <span>{profile.xp} XP</span>
-                <span>
-                  {lvInfo.currentLevelXp} / {lvInfo.nextLevelXp}
-                </span>
-              </div>
             </div>
 
-            <nav className="flex flex-col gap-2.5 w-full">
+            {/* Clean Transparent Navigation Without Background Boxes */}
+            <nav className="flex flex-col gap-0.5 sm:gap-1.5 w-full max-w-xs">
               <button
                 onClick={() => {
                   clickSfx();
                   soundEngine.startOceanAmbience();
                   onNavigate('singleplayer_setup');
                 }}
-                className="flex items-center justify-between px-5 py-3.5 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-3 py-2 sm:py-3 border-b border-white/15 text-[#d4a353] font-bold text-sm sm:text-base hover:border-[#d4a353] hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
               >
                 <span className="flex items-center gap-3">
-                  <Bot className="w-5 h-5" />
+                  <Bot className="w-4 h-4 sm:w-5 sm:h-5" />
                   {t.singleplayer}
                 </span>
                 <Play className="w-4 h-4" />
@@ -364,13 +433,13 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   onRefreshRooms();
                   onNavigate('multiplayer_hub');
                 }}
-                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-3 py-2 sm:py-3 border-b border-white/15 text-[#f4efe6] font-semibold text-sm sm:text-base hover:text-[#d4a353] hover:border-[#d4a353] hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
               >
                 <span className="flex items-center gap-3">
-                  <Users className="w-5 h-5 text-[#d4a353]" />
+                  <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#d4a353]" />
                   {t.multiplayer}
                 </span>
-                <Globe className="w-4 h-4 text-slate-400" />
+                <Globe className="w-4 h-4 text-slate-300" />
               </button>
 
               <button
@@ -378,10 +447,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   clickSfx();
                   onNavigate('wardrobe');
                 }}
-                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-3 py-2 sm:py-3 border-b border-white/15 text-[#f4efe6] font-semibold text-sm sm:text-base hover:text-[#d4a353] hover:border-[#d4a353] hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
               >
                 <span className="flex items-center gap-3">
-                  <Palette className="w-5 h-5 text-[#d4a353]" />
+                  <Palette className="w-4 h-4 sm:w-5 sm:h-5 text-[#d4a353]" />
                   {t.wardrobe}
                 </span>
                 <Award className="w-4 h-4 text-[#d4a353]" />
@@ -392,10 +461,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   clickSfx();
                   onNavigate('options');
                 }}
-                className="flex items-center justify-between px-5 py-3 bg-[#0f1726]/95 border border-white/15 text-[#f4efe6] font-semibold rounded-lg hover:border-[#d4a353]/60 hover:bg-[#152036] transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-3 py-2 sm:py-3 border-b border-white/15 text-[#f4efe6] font-semibold text-sm sm:text-base hover:text-[#d4a353] hover:border-[#d4a353] hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
               >
                 <span className="flex items-center gap-3">
-                  <Settings className="w-5 h-5 text-[#d4a353]" />
+                  <Settings className="w-4 h-4 sm:w-5 sm:h-5 text-[#d4a353]" />
                   {t.options}
                 </span>
               </button>
@@ -406,18 +475,18 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   soundEngine.stopOceanAmbience();
                   onNavigate('quit');
                 }}
-                className="flex items-center justify-between px-5 py-3.5 bg-[#121620]/90 border border-red-500/25 text-red-300 font-semibold rounded-lg hover:bg-red-950/50 hover:border-red-400/50 transition-colors whitespace-nowrap"
+                className="flex items-center justify-between px-3 py-2 sm:py-3 text-rose-300 font-semibold text-sm sm:text-base hover:text-rose-200 hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
               >
                 <span className="flex items-center gap-3">
-                  <Power className="w-5 h-5" />
+                  <Power className="w-4 h-4 sm:w-5 sm:h-5" />
                   {t.quitGame}
                 </span>
               </button>
             </nav>
 
             {/* Crewmate & Imposter Roles Preview */}
-            <div className="pt-2 border-t border-white/10 w-full flex flex-col items-center">
-              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+            <div className="pt-2 w-full flex flex-col items-center drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
                 <span className="text-sky-300 font-semibold">Crew:</span>
                 <span>{ROLES.captain.nameEn}</span>
                 <span>·</span>
@@ -427,7 +496,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 <span>·</span>
                 <span>{ROLES.navigator.nameEn}</span>
               </div>
-              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-400 mt-1">
+              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-300 mt-1">
                 <span className="text-rose-400 font-semibold">Imposters:</span>
                 <span>{ROLES.assassin.nameEn}</span>
                 <span>·</span>
@@ -439,8 +508,158 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
           </div>
         )}
 
+        {phase === 'profile' && (
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+              <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.profileTitle}</h2>
+              <button
+                onClick={() => {
+                  clickSfx();
+                  onNavigate('menu');
+                }}
+                className="text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-md border border-white/10"
+              >
+                {t.back}
+              </button>
+            </div>
+
+            {/* Account Sign-In / Cloud Progress Card */}
+            <div className="p-4 rounded-xl bg-[#070b12] border border-[#d4a353]/35 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {authUser?.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-full border border-[#d4a353]/60 object-cover shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="w-11 h-11 rounded-full border border-[#d4a353]/60 flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: profile.skinColor }}
+                    >
+                      <UserIcon className="w-5 h-5 text-white" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-white truncate">
+                      {settings.playerName || 'Captain'}
+                    </p>
+                    <p className="text-xs flex items-center gap-1.5 mt-0.5">
+                      {authUser ? (
+                        <span className="text-emerald-300 flex items-center gap-1 font-medium">
+                          <Cloud className="w-3.5 h-3.5" />
+                          {t.cloudSynced}
+                        </span>
+                      ) : (
+                        <span className="text-amber-300 font-medium">{t.guestModeBadge}</span>
+                      )}
+                    </p>
+                    {authUser?.email && (
+                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{authUser.email}</p>
+                    )}
+                  </div>
+                </div>
+
+                {authUser ? (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => {
+                      clickSfx();
+                      onSignOut();
+                    }}
+                    className="px-3 py-2 rounded-lg bg-[#161f33] border border-white/15 text-xs font-semibold text-rose-300 hover:border-rose-400/50 flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    {t.accountSignOut}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={authBusy || !authReady}
+                    onClick={() => {
+                      clickSfx();
+                      onSignIn();
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-[#d4a353] text-[#070b12] text-xs font-bold hover:bg-[#e5b86b] disabled:opacity-60 flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    {authBusy ? t.signingInLabel : t.accountSignIn}
+                  </button>
+                )}
+              </div>
+
+              {!authUser && (
+                <p className="text-xs text-slate-400 leading-relaxed">{t.guestLocalNote}</p>
+              )}
+              {authError && (
+                <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/35 rounded-lg p-2.5">
+                  {authError}
+                </p>
+              )}
+            </div>
+
+            {/* Editable Sailor Callsign */}
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">{t.yourName}</label>
+              <input
+                type="text"
+                maxLength={16}
+                value={settings.playerName}
+                onChange={(e) => onUpdateSettings({ playerName: e.target.value })}
+                className="w-full px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm text-white focus:outline-none focus:border-[#d4a353]"
+              />
+            </div>
+
+            {/* Career Rank & Lifetime Stats */}
+            <div className="p-4 rounded-xl bg-[#070b12] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-[#f4efe6]">
+                  Lv.{lvInfo.level} · {settings.language === 'ur' ? lvInfo.rankUr : lvInfo.rankEn}
+                </span>
+                <span className="font-mono-tabular text-[#d4a353]">{profile.xp} XP</span>
+              </div>
+              <div className="w-full h-2 bg-[#141d2e] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#d4a353]"
+                  style={{ width: `${lvInfo.progressPct}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 text-center">
+                <div className="p-2.5 rounded-lg bg-[#0d1524] border border-white/8">
+                  <p className="text-[11px] text-slate-400">Matches</p>
+                  <p className="text-lg font-bold font-mono-tabular text-white">{profile.matchesPlayed}</p>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0d1524] border border-white/8">
+                  <p className="text-[11px] text-slate-400">Wins</p>
+                  <p className="text-lg font-bold font-mono-tabular text-emerald-400">{profile.wins}</p>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0d1524] border border-white/8">
+                  <p className="text-[11px] text-slate-400">{t.winRateLabel}</p>
+                  <p className="text-lg font-bold font-mono-tabular text-[#d4a353]">
+                    {profile.matchesPlayed > 0
+                      ? `${Math.round((profile.wins / profile.matchesPlayed) * 100)}%`
+                      : '0%'}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0d1524] border border-white/8">
+                  <p className="text-[11px] text-slate-400">Tasks Done</p>
+                  <p className="text-lg font-bold font-mono-tabular text-sky-400">{profile.tasksDone}</p>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0d1524] border border-white/8">
+                  <p className="text-[11px] text-slate-400">Eliminations</p>
+                  <p className="text-lg font-bold font-mono-tabular text-rose-400">{profile.kills}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {phase === 'wardrobe' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-7 space-y-5 max-h-[88vh] overflow-y-auto">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.wardrobeTitle}</h2>
               <button
@@ -592,7 +811,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         )}
 
         {phase === 'singleplayer_setup' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-7 space-y-5 max-h-[88vh] overflow-y-auto">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-7 space-y-4 sm:space-y-5 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.singleplayer}</h2>
               <button
@@ -659,8 +878,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
 
               {/* Role Preference: Random / Crewmate / Imposter */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">{t.rolePreference}</label>
+              <div className="space-y-2.5">
+                <label className="block text-xs font-medium text-slate-300">{t.rolePreference}</label>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -675,6 +894,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       onClick={() => {
                         clickSfx();
                         setSpRolePref(opt.id);
+                        setSpSpecificRole('random');
                       }}
                       className={`py-2 px-2 text-xs font-semibold rounded-lg border transition-colors ${
                         spRolePref === opt.id
@@ -686,6 +906,62 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     </button>
                   ))}
                 </div>
+
+                {/* Specific Role Selection Underneath Crewmate or Imposter */}
+                {spRolePref !== 'random' && (
+                  <div className="p-3 rounded-lg bg-[#070b12] border border-white/10 space-y-2">
+                    <label className="block text-[11px] font-semibold text-slate-300">
+                      {t.specificRoleLabel}
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          setSpSpecificRole('random');
+                        }}
+                        className={`px-2.5 py-2 rounded-md border text-[11px] font-semibold transition-colors ${
+                          spSpecificRole === 'random'
+                            ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                            : 'bg-[#0c1320] border-white/10 text-slate-300 hover:border-white/30'
+                        }`}
+                      >
+                        {spRolePref === 'crewmate' ? t.anyCrewRole : t.anyImpRole}
+                      </button>
+                      {(spRolePref === 'crewmate'
+                        ? (['captain', 'medic', 'engineer', 'navigator'] as const)
+                        : (['assassin', 'saboteur', 'deceiver'] as const)
+                      ).map((rId) => {
+                        const rDef = ROLES[rId];
+                        const active = spSpecificRole === rId;
+                        return (
+                          <button
+                            key={rId}
+                            type="button"
+                            onClick={() => {
+                              clickSfx();
+                              setSpSpecificRole(rId);
+                            }}
+                            className={`px-2.5 py-2 rounded-md border text-[11px] font-semibold transition-colors truncate ${
+                              active
+                                ? 'bg-[#d4a353]/25 border-[#d4a353] text-white'
+                                : 'bg-[#0c1320] border-white/10 text-slate-300 hover:border-white/30'
+                            }`}
+                          >
+                            {settings.language === 'ur' ? rDef.nameUr : rDef.nameEn}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {spSpecificRole !== 'random' && (
+                      <p className="text-[11px] text-slate-400 leading-relaxed pt-0.5">
+                        {settings.language === 'ur'
+                          ? ROLES[spSpecificRole].descUr
+                          : ROLES[spSpecificRole].descEn}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -760,6 +1036,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   imposterCount: spImposters,
                   botDifficulty: spDiff,
                   rolePreference: spRolePref,
+                  specificRolePreference: spRolePref === 'random' ? 'random' : spSpecificRole,
                 });
               }}
               className="w-full py-3.5 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors flex items-center justify-center gap-2"
@@ -771,7 +1048,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         )}
 
         {phase === 'multiplayer_hub' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-4 max-h-[86vh] overflow-y-auto">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-8 space-y-4 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.multiplayer}</h2>
               <button
@@ -990,14 +1267,55 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             {mpTab === 'lan' && (
               <div className="space-y-4">
                 <div className="p-3.5 bg-[#070b12] border border-white/10 rounded-lg text-xs space-y-2.5">
-                  <div className="flex items-center gap-2 text-[#d4a353] font-semibold">
-                    <Wifi className="w-4 h-4" />
-                    <span>{t.hotspotGuideTitle}</span>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-[#d4a353] font-semibold">
+                      <Wifi className="w-4 h-4 shrink-0" />
+                      <span>{t.hotspotGuideTitle}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={scanningLan}
+                      onClick={() => {
+                        clickSfx();
+                        onScanHotspot();
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#142033] border border-[#d4a353]/40 text-[#d4a353] text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#d4a353]/15 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${scanningLan ? 'animate-spin' : ''}`} />
+                      {scanningLan ? t.scanningHotspot : t.scanHotspotBtn}
+                    </button>
                   </div>
-                  <p className="text-slate-400 leading-relaxed">{t.hotspotGuideDesc}</p>
+                  <p className="text-slate-300 leading-relaxed">{t.hotspotStepsNote}</p>
+
+                  {isNativeMobileHost && (
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          onOpenHotspotSettings();
+                        }}
+                        className="py-2 px-3 rounded-lg bg-[#d4a353]/15 border border-[#d4a353]/50 text-[#f4efe6] font-bold flex items-center justify-center gap-1.5 hover:bg-[#d4a353]/25"
+                      >
+                        <Wifi className="w-3.5 h-3.5 text-[#d4a353]" />
+                        {t.openHotspotBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          onOpenWifiSettings();
+                        }}
+                        className="py-2 px-3 rounded-lg bg-[#142033] border border-sky-400/40 text-sky-200 font-bold flex items-center justify-center gap-1.5 hover:border-sky-400"
+                      >
+                        <Wifi className="w-3.5 h-3.5 text-sky-400" />
+                        {t.openWifiBtn}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
-                    {typeof window !== 'undefined' && (
+                    {!isNativeMobileHost && typeof window !== 'undefined' && (
                       <div className="flex items-center justify-between gap-2 bg-[#0c1320] border border-white/10 rounded px-2.5 py-1.5">
                         <span className="font-mono-tabular text-sky-300 truncate">{window.location.origin}</span>
                         <button
@@ -1036,6 +1354,31 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         </div>
                       );
                     })}
+
+                    {discoveredHosts.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {discoveredHosts.map((h) => (
+                          <div
+                            key={h.url}
+                            className="flex items-center justify-between gap-2 bg-emerald-950/35 border border-emerald-400/35 rounded px-2.5 py-1.5"
+                          >
+                            <span className="font-mono-tabular text-emerald-200 truncate">
+                              {t.discoveredHostTag}: {h.ip}:{h.port} ({h.rooms.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                clickSfx();
+                                onChangeServerUrl(h.url);
+                              }}
+                              className="px-2 py-0.5 rounded bg-emerald-400 text-[#070b12] font-bold text-[11px] shrink-0"
+                            >
+                              {t.connectServer}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-1 border-t border-white/10 space-y-1.5">
@@ -1045,8 +1388,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         type="text"
                         value={serverDraft}
                         onChange={(e) => setServerDraft(e.target.value)}
-                        placeholder="Same server (blank) or 192.168.43.1:3000"
-                        className="flex-1 px-2.5 py-1.5 bg-[#0c1320] border border-white/15 rounded text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
+                        placeholder="Auto (blank) or 192.168.43.1:3000"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 bg-[#0c1320] border border-white/15 rounded text-xs font-mono-tabular text-white focus:outline-none focus:border-[#d4a353]"
                       />
                       <button
                         type="button"
@@ -1054,7 +1397,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                           clickSfx();
                           onChangeServerUrl(serverDraft.trim());
                         }}
-                        className="px-3 py-1.5 bg-[#1a2538] border border-white/15 rounded text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap"
+                        className="px-3 py-1.5 bg-[#1a2538] border border-white/15 rounded text-xs font-semibold text-white hover:border-[#d4a353] whitespace-nowrap shrink-0"
                       >
                         {t.connectServer}
                       </button>
@@ -1081,7 +1424,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     placeholder={t.roomCodePlaceholder}
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    className="flex-1 px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm font-mono-tabular uppercase tracking-widest text-white focus:outline-none focus:border-[#d4a353]"
+                    className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#070b12] border border-white/15 rounded-lg text-sm font-mono-tabular uppercase tracking-widest text-white focus:outline-none focus:border-[#d4a353]"
                   />
                   <button
                     type="button"
@@ -1089,7 +1432,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       clickSfx();
                       if (joinCodeInput.trim().length >= 3) onJoinRoom(joinCodeInput.trim(), 'lan');
                     }}
-                    className="px-5 py-2.5 bg-[#1a2538] border border-white/15 text-white text-sm font-semibold rounded-lg hover:border-[#d4a353] whitespace-nowrap"
+                    className="px-4 sm:px-5 py-2.5 bg-[#1a2538] border border-white/15 text-white text-sm font-semibold rounded-lg hover:border-[#d4a353] whitespace-nowrap shrink-0"
                   >
                     {t.joinLanBtn}
                   </button>
@@ -1106,7 +1449,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       }}
                       className="text-xs text-[#d4a353] flex items-center gap-1 hover:underline"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
+                      <RefreshCw className={`w-3.5 h-3.5 ${scanningLan ? 'animate-spin' : ''}`} />
                       {t.refresh}
                     </button>
                   </div>
@@ -1117,17 +1460,22 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     <div className="space-y-2 max-h-40 overflow-y-auto">
                       {publicRooms.map((r) => (
                         <div
-                          key={r.code}
-                          className="flex items-center justify-between px-3.5 py-2.5 bg-[#070b12] border border-white/10 rounded-lg"
+                          key={`${r.code}_${r.hostUrl || 'local'}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2.5 bg-[#070b12] border border-white/10 rounded-lg"
                         >
-                          <div className="text-xs">
-                            <span className="font-mono-tabular font-bold text-[#d4a353]">{r.code}</span>
-                            <span className="text-slate-500 mx-2">·</span>
-                            <span className="text-white font-medium">{r.hostName}</span>
-                            <span className="text-slate-500 mx-2">·</span>
-                            <span className="text-slate-400 uppercase">{r.mode}</span>
+                          <div className="text-xs min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono-tabular font-bold text-[#d4a353]">{r.code}</span>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-white font-medium truncate">{r.hostName}</span>
+                              {r.hostIp && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono-tabular">
+                                  {r.hostIp}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-2.5 shrink-0">
                             <span className="text-xs font-mono-tabular text-slate-300">
                               {r.playerCount}/{r.maxPlayers}
                             </span>
@@ -1135,7 +1483,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                               disabled={r.status === 'playing'}
                               onClick={() => {
                                 clickSfx();
-                                onJoinRoom(r.code, 'lan');
+                                onJoinRoom(r.code, 'lan', r.hostUrl);
                               }}
                               className="px-3 py-1 bg-[#d4a353] text-[#070b12] text-xs font-bold rounded hover:bg-[#e5b86b] disabled:opacity-40"
                             >
@@ -1153,11 +1501,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         )}
 
         {phase === 'lobby' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-5 max-h-[88vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-5 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3 sm:pb-4 gap-2">
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.lobbyTitle}</h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f4efe6]">{t.lobbyTitle}</h2>
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wider ${
                       activeTransport === 'online'
@@ -1178,7 +1526,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   clickSfx();
                   onLeaveRoom();
                 }}
-                className="text-xs text-rose-300 hover:text-rose-200 px-3 py-1.5 rounded-md border border-rose-500/30"
+                className="text-xs text-rose-300 hover:text-rose-200 px-3 py-1.5 rounded-md border border-rose-500/30 shrink-0"
               >
                 {t.leaveRoom}
               </button>
@@ -1211,7 +1559,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 <span>{t.playersJoined}</span>
                 <span className="font-mono-tabular">{lobbyPlayers.length} / 10</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {lobbyPlayers.map((lp) => {
                   const isSpeaking = speakingIds.includes(lp.id);
                   return (
@@ -1238,7 +1586,83 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   );
                 })}
               </div>
-              <p className="text-xs text-slate-400">{t.fillWithBots}</p>
+              {/* Play Without Bots Option (3+ Players Minimum) */}
+              <div className="p-3 rounded-lg bg-[#070b12] border border-white/10 space-y-1.5">
+                <label className={`flex items-center gap-2.5 text-xs font-semibold ${isLobbyHost ? 'cursor-pointer text-white' : 'text-slate-300'}`}>
+                  <input
+                    type="checkbox"
+                    checked={lobbyNoBots}
+                    disabled={!isLobbyHost}
+                    onChange={(e) => {
+                      clickSfx();
+                      onToggleNoBots(e.target.checked);
+                    }}
+                    className="w-4 h-4 accent-[#d4a353] rounded cursor-pointer"
+                  />
+                  <span>{t.noBotsLabel}</span>
+                </label>
+                <p className={`text-[11px] pl-6 ${lobbyNoBots ? 'text-amber-300' : 'text-slate-400'}`}>
+                  {lobbyNoBots ? t.noBotsHintOn : t.noBotsHintOff}
+                </p>
+              </div>
+
+              {/* Host-Only Imposter Selector (Random or Pick Specific Player) */}
+              {isLobbyHost && (
+                <div className="p-3 rounded-lg bg-[#070b12] border border-rose-500/25 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-rose-200 flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      {t.imposterPickTitle}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onToggleImposterPick('__random__');
+                      }}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold border transition-colors whitespace-nowrap ${
+                        lobbyImposterIds.length === 0
+                          ? 'bg-[#d4a353]/25 border-[#d4a353] text-[#f4efe6]'
+                          : 'bg-[#0c1320] border-white/15 text-slate-300 hover:border-[#d4a353]/60'
+                      }`}
+                    >
+                      {t.imposterPickRandom}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {lobbyPlayers.map((lp) => {
+                      const picked = lobbyImposterIds.includes(lp.id);
+                      return (
+                        <button
+                          key={lp.id}
+                          type="button"
+                          onClick={() => {
+                            clickSfx();
+                            onToggleImposterPick(lp.id);
+                          }}
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-semibold transition-colors text-left ${
+                            picked
+                              ? 'bg-rose-950/80 border-rose-400 text-white'
+                              : 'bg-[#0c1320] border-white/10 text-slate-300 hover:border-rose-400/50'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-sm shrink-0"
+                            style={{ backgroundColor: lp.color }}
+                          />
+                          <span className="truncate flex-1">{lp.name}</span>
+                          {picked && (
+                            <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-rose-500/30 text-rose-200 shrink-0">
+                              {t.imposterBadge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">{t.imposterPickHint}</p>
+                </div>
+              )}
             </div>
 
             {/* Lobby Chat */}
@@ -1320,17 +1744,31 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               />
             )}
 
+            {lobbyError && (
+              <div className="p-3 bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs rounded-lg leading-relaxed">
+                {lobbyError}
+              </div>
+            )}
+
             {isLobbyHost ? (
-              <button
-                onClick={() => {
-                  clickSfx();
-                  onLaunchMultiplayer();
-                }}
-                className="w-full py-3.5 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] transition-colors flex items-center justify-center gap-2"
-              >
-                <Play className="w-5 h-5" />
-                {t.launchMatch}
-              </button>
+              <div className="space-y-2">
+                {lobbyNoBots && lobbyPlayers.length < 3 && (
+                  <p className="text-xs text-amber-300 font-medium text-center">
+                    {t.need3PlayersWarn} ({lobbyPlayers.length}/3)
+                  </p>
+                )}
+                <button
+                  disabled={lobbyNoBots && lobbyPlayers.length < 3}
+                  onClick={() => {
+                    clickSfx();
+                    onLaunchMultiplayer();
+                  }}
+                  className="w-full py-3.5 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] disabled:opacity-45 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+                >
+                  <Play className="w-5 h-5" />
+                  {t.launchMatch}
+                </button>
+              </div>
             ) : (
               <div className="text-center py-3 text-sm text-[#d4a353] font-medium">
                 {t.waitingHost}
@@ -1340,9 +1778,9 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
         )}
 
         {phase === 'options' && (
-          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-6 md:p-8 space-y-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <h2 className="font-display text-2xl font-bold text-[#f4efe6]">{t.optionsTitle}</h2>
+          <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6 max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3 sm:pb-4">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f4efe6]">{t.optionsTitle}</h2>
               <button
                 onClick={() => {
                   clickSfx();
@@ -1355,7 +1793,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             </div>
 
             {/* Segmented Option Tabs: Language | Display | Sound | Updates */}
-            <div className="grid grid-cols-4 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
               <button
                 onClick={() => {
                   clickSfx();

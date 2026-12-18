@@ -337,6 +337,7 @@ class GlobalOnlineManager {
   private hostPlayers: LobbyPlayer[] = [];
   private roomStatus: 'lobby' | 'playing' = 'lobby';
   private roomMapId: MapId = 'sovereign';
+  private roomNoBots = false;
   private heartbeatTimer: number | null = null;
   private joinTimeoutTimer: number | null = null;
   private onEventCb: InboundHandler | null = null;
@@ -518,6 +519,7 @@ class GlobalOnlineManager {
     this.isHost = true;
     this.roomStatus = 'lobby';
     this.roomMapId = mapId;
+    this.roomNoBots = false;
 
     const cleanName = (playerInfo.name || 'Sailor').trim().slice(0, 18) || 'Sailor';
     const hostPlayer: LobbyPlayer = {
@@ -578,6 +580,7 @@ class GlobalOnlineManager {
       code,
       clientId: myId,
       hostId: myId,
+      noBots: this.roomNoBots,
       players: [...this.hostPlayers],
     });
   }
@@ -707,6 +710,7 @@ class GlobalOnlineManager {
         code: this.roomCode,
         clientId: senderId,
         hostId: this.clientId,
+        noBots: this.roomNoBots,
         players: snapshot,
       });
       broadcast({
@@ -845,7 +849,25 @@ class GlobalOnlineManager {
     const toHostTopic = `${TOPIC_PREFIX}/g/${this.roomCode}/tohost`;
 
     if (this.isHost) {
+      if (type === 'room:settings') {
+        this.roomNoBots = Boolean(payload.noBots);
+        this.roomSession.publish(
+          bcastTopic,
+          JSON.stringify({
+            type: 'room:settings',
+            noBots: this.roomNoBots,
+          }),
+        );
+        return;
+      }
       if (type === 'match:start') {
+        if (this.roomNoBots && this.hostPlayers.length < 3) {
+          this.onEventCb?.({
+            type: 'room:error',
+            message: 'At least 3 human players are required when bots are disabled.',
+          });
+          return;
+        }
         this.roomStatus = 'playing';
         this.publishRoomSummary();
         this.roomSession.publish(

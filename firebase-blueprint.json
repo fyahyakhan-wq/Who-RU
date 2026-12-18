@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Captain account profile storing Who RU rank, XP, match stats, and unlocked cosmetics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Sailor display name.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar photo URL.",
+          "maxLength": 512
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Cumulative progression XP."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total matches finished."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "kills": {
+          "type": "integer",
+          "description": "Total eliminations scored as Imposter."
+        },
+        "tasksDone": {
+          "type": "integer",
+          "description": "Total ship tasks completed."
+        },
+        "skinColor": {
+          "type": "string",
+          "description": "Selected hex coat color.",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "hatId": {
+          "type": "string",
+          "description": "Equipped headgear identifier.",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visorId": {
+          "type": "string",
+          "description": "Equipped eyewear identifier.",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "xp",
+        "matchesPlayed",
+        "wins",
+        "kills",
+        "tasksDone",
+        "skinColor",
+        "hatId",
+        "visorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private owner-only progress document for each signed-in captain."
+    }
+  }
+}

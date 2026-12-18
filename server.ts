@@ -3,8 +3,12 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+import dgram from 'dgram';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+
+const DISCOVERY_PORT = 39888;
+const DISCOVERY_MAGIC = 'WHORU_DISCOVER';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,7 +40,9 @@ interface GameRoom {
   hostId: string;
   status: 'lobby' | 'playing';
   mode: 'lan' | 'online';
+  mapId: string;
   imposterCount: number;
+  noBots: boolean;
   players: Map<string, ConnectedPlayer>;
   createdAt: number;
 }
@@ -67,17 +73,135 @@ function generateRoomCode(): string {
 
 function getLanAddresses(): string[] {
   const nets = os.networkInterfaces();
-  const addresses: string[] = [];
+  const priorityHotspot: string[] = [];
+  const otherIps: string[] = [];
   for (const name of Object.keys(nets)) {
     const netList = nets[name];
     if (!netList) continue;
     for (const net of netList) {
       if (net.family === 'IPv4' && !net.internal) {
-        addresses.push(net.address);
+        if (net.address.startsWith('192.168.') || net.address.startsWith('172.20.10.')) {
+          priorityHotspot.push(net.address);
+        } else {
+          otherIps.push(net.address);
+        }
       }
     }
   }
-  return addresses;
+  return [...priorityHotspot, ...otherIps];
+}
+
+function getSerializedRooms() {
+  return Array.from(rooms.values()).map((r) => {
+    const host = r.players.get(r.hostId);
+    return {
+      code: r.code,
+      hostName: host?.name ?? 'Captain',
+      playerCount: r.players.size,
+      maxPlayers: 10,
+      status: r.status,
+      mode: r.mode,
+      mapId: r.mapId,
+      noBots: r.noBots,
+    };
+  });
+}
+
+async function discoverHotspotHosts() {
+  const myIps = new Set(getLanAddresses());
+  const candidateIps = new Set<string>(['192.168.43.1', '172.20.10.1', '192.168.137.1']);
+  const broadcastAddrs = new Set<string>(['255.255.255.255']);
+
+  for (const ip of myIps) {
+    const parts = ip.split('.');
+    if (parts.length === 4) {
+      const gw = `${parts[0]}.${parts[1]}.${parts[2]}.1`;
+      if (!myIps.has(gw)) candidateIps.add(gw);
+      broadcastAddrs.add(`${parts[0]}.${parts[1]}.${parts[2]}.255`);
+    }
+  }
+  for (const myIp of myIps) {
+    candidateIps.delete(myIp);
+  }
+
+  const found = new Map<
+    string,
+    { ip: string; port: number; url: string; rooms: ReturnType<typeof getSerializedRooms> }
+  >();
+
+  // 1. Parallel UDP broadcast probe (600ms window)
+  const udpPromise = new Promise<void>((resolve) => {
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    let closed = false;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 600);
+    sock.on('error', () => {
+      clearTimeout(timer);
+      finish();
+    });
+    sock.on('message', (msgBuf, rinfo) => {
+      if (myIps.has(rinfo.address)) return;
+      try {
+        const parsed = JSON.parse(msgBuf.toString('utf8'));
+        if (parsed?.type === 'WHORU_HOST') {
+          const port = Number(parsed.port || PORT);
+          found.set(rinfo.address, {
+            ip: rinfo.address,
+            port,
+            url: `http://${rinfo.address}:${port}`,
+            rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+          });
+        }
+      } catch {
+        // ignore malformed packets
+      }
+    });
+    sock.bind(0, () => {
+      try {
+        sock.setBroadcast(true);
+        const packet = Buffer.from(DISCOVERY_MAGIC, 'utf8');
+        for (const bAddr of broadcastAddrs) {
+          sock.send(packet, DISCOVERY_PORT, bAddr, () => {});
+        }
+      } catch {
+        clearTimeout(timer);
+        finish();
+      }
+    });
+  });
+
+  // 2. Parallel direct HTTP /api/rooms check on subnet .1 gateway & common hotspot IPs
+  const httpProbes = Array.from(candidateIps).map(async (ip) => {
+    try {
+      const resp = await fetch(`http://${ip}:${PORT}/api/rooms`, {
+        signal: AbortSignal.timeout(700),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { rooms?: ReturnType<typeof getSerializedRooms> };
+      if (Array.isArray(data?.rooms)) {
+        found.set(ip, {
+          ip,
+          port: PORT,
+          url: `http://${ip}:${PORT}`,
+          rooms: data.rooms,
+        });
+      }
+    } catch {
+      // host unreachable
+    }
+  });
+
+  await Promise.all([udpPromise, ...httpProbes]);
+  return Array.from(found.values());
 }
 
 function safeSend(ws: WebSocket, payload: unknown): void {
@@ -159,7 +283,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '1.3.6', build: 136 });
+      res.json({ version: '1.3.8', build: 138 });
     }
   });
 
@@ -228,28 +352,42 @@ async function startServer() {
   });
 
   app.get('/api/rooms', (_req, res) => {
-    const list = Array.from(rooms.values()).map((r) => {
-      const host = r.players.get(r.hostId);
-      return {
-        code: r.code,
-        hostName: host?.name ?? 'Captain',
-        playerCount: r.players.size,
-        maxPlayers: 10,
-        status: r.status,
-        mode: r.mode,
-      };
-    });
-    res.json({ rooms: list });
+    res.json({ rooms: getSerializedRooms() });
+  });
+
+  app.get('/api/discover-hosts', async (_req, res) => {
+    try {
+      const hosts = await discoverHotspotHosts();
+      res.json({ hosts });
+    } catch {
+      res.json({ hosts: [] });
+    }
   });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+  const viteWss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has('vite-hmr') ? 'vite-hmr' : false),
+  });
+
+  viteWss.on('connection', (ws) => {
+    ws.on('error', () => {});
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'connected' }));
+    }
+  });
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = request.url ? request.url.split('?')[0] : '';
+    const wsProto = String(request.headers['sec-websocket-protocol'] || '');
     if (pathname === '/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
+      });
+    } else if (process.env.NODE_ENV !== 'production' && wsProto.includes('vite-hmr')) {
+      viteWss.handleUpgrade(request, socket, head, (ws) => {
+        viteWss.emit('connection', ws, request);
       });
     } else {
       socket.destroy();
@@ -303,7 +441,9 @@ async function startServer() {
           hostId: clientId,
           status: 'lobby',
           mode,
+          mapId: typeof msg.mapId === 'string' ? msg.mapId : 'sovereign',
           imposterCount: 2,
+          noBots: false,
           players: new Map([[clientId, player]]),
           createdAt: Date.now(),
         };
@@ -314,6 +454,7 @@ async function startServer() {
           code,
           clientId,
           hostId: room.hostId,
+          noBots: room.noBots,
           players: serializeLobbyPlayers(room),
         });
         return;
@@ -371,6 +512,7 @@ async function startServer() {
           code,
           clientId,
           hostId: room.hostId,
+          noBots: room.noBots,
           players,
         });
         broadcastRoom(room, { type: 'room:players', hostId: room.hostId, players }, clientId);
@@ -400,10 +542,27 @@ async function startServer() {
         return;
       }
 
+      if (type === 'room:settings' && room.hostId === clientId) {
+        room.noBots = Boolean(msg.noBots);
+        broadcastRoom(room, {
+          type: 'room:settings',
+          noBots: room.noBots,
+        });
+        return;
+      }
+
       if (type === 'match:start' && room.hostId === clientId) {
+        if (room.noBots && room.players.size < 3) {
+          safeSend(ws, {
+            type: 'room:error',
+            message: 'At least 3 human players are required when bots are disabled.',
+          });
+          return;
+        }
         room.status = 'playing';
         const assignments = msg.assignments;
         const mapId = typeof msg.mapId === 'string' ? msg.mapId : 'sovereign';
+        room.mapId = mapId;
         const seed = Number(msg.seed || Date.now());
         broadcastRoom(room, {
           type: 'match:started',
@@ -535,6 +694,20 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) return next();
+        const patched = result.code
+          .replace('transport.connect(createHMRHandler(handleMessage));', '/* HMR disabled */')
+          .replace('console.debug("[vite] connecting...");', '/* HMR disabled */');
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch {
+        next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     app.use((req, res, next) => {
@@ -562,6 +735,31 @@ async function startServer() {
         : path.join(distPath, 'index.html');
       res.sendFile(targetIndex);
     });
+  }
+
+  // UDP LAN/Hotspot discovery responder so mobile phones find desktop EXE hosts too
+  try {
+    const udpResponder = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    udpResponder.on('error', () => {
+      try {
+        udpResponder.close();
+      } catch {
+        // ignore
+      }
+    });
+    udpResponder.on('message', (buf, rinfo) => {
+      if (buf.toString('utf8').trim() === DISCOVERY_MAGIC) {
+        const reply = JSON.stringify({
+          type: 'WHORU_HOST',
+          port: PORT,
+          rooms: getSerializedRooms(),
+        });
+        udpResponder.send(Buffer.from(reply, 'utf8'), rinfo.port, rinfo.address, () => {});
+      }
+    });
+    udpResponder.bind(DISCOVERY_PORT);
+  } catch {
+    // non-fatal if UDP port already bound
   }
 
   server.listen(PORT, '0.0.0.0', () => {

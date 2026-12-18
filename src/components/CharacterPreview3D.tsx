@@ -43,18 +43,22 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const isMobile =
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
     const w = container.clientWidth || 440;
     const h = container.clientHeight || 256;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && !isMobile,
       alpha: false,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.24;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobile ? 1.4 : 2));
     renderer.setSize(w, h);
 
     const canvas = renderer.domElement;
@@ -186,7 +190,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
     });
     ro.observe(container);
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
     let frameId = 0;
     let disposed = false;
 
@@ -209,8 +213,9 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const elapsed = clock.getElapsedTime();
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const elapsed = timer.getElapsed();
 
       if (!isDragging) {
         userYaw += dt * 0.45;
@@ -243,6 +248,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
         disposeGroup(rigSlotRef.current.currentRig.group);
       }
       disposeGroup(turntable);
+      timer.dispose();
       rigSlotRef.current = null;
       renderer.dispose();
       if (canvas.parentElement === container) {
@@ -256,7 +262,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   }, [playerName, skinColor, hatId, visorId]);
 
   return (
-    <div className="relative w-full h-56 sm:h-64 rounded-xl overflow-hidden bg-[#070d18] border border-[#d4a353]/40 select-none">
+    <div className="relative w-full h-48 sm:h-64 rounded-xl overflow-hidden bg-[#070d18] border border-[#d4a353]/40 select-none">
       <div
         ref={mountRef}
         className="w-full h-full cursor-grab active:cursor-grabbing"
