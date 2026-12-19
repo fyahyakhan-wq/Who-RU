@@ -94,11 +94,16 @@ export async function signInWithGoogleAccount(): Promise<User> {
       code === 'auth/web-storage-unsupported'
     ) {
       throw new Error(
-        'Google popup is blocked on this screen/app. Please use Email & Password Sign In / Create Account below!',
+        'Browser/device blocked the Google popup. Allow popups for this site or use Email & Password below.',
       );
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      throw new Error('Sign-in popup was closed. Try Email & Password below.');
+      throw new Error('Google sign-in popup was closed. Click Sign In (Google) to open it again.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        'This domain is not yet authorized in Firebase Console. Use Email & Password below or add this domain in Firebase Auth.',
+      );
     }
     throw err;
   }

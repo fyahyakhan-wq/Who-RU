@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/1.4.5',
+          'User-Agent': 'WhoRU-Updater/5.1.0',
           Accept: '*/*',
           Connection: 'close',
         },
@@ -344,7 +344,47 @@ function createWindow() {
     },
   });
 
+  const isAuthPopupUrl = (rawUrl) => {
+    if (!rawUrl || rawUrl === 'about:blank') return true;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return (
+        host === 'accounts.google.com' ||
+        host === 'apis.google.com' ||
+        host.endsWith('.firebaseapp.com') ||
+        host.endsWith('.web.app') ||
+        host.endsWith('.googleusercontent.com') ||
+        host.endsWith('.google.com')
+      );
+    } catch {
+      return false;
+    }
+  };
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      const bounds = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null;
+      const popupW = 500;
+      const popupH = 660;
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: popupW,
+          height: popupH,
+          x: bounds ? Math.round(bounds.x + (bounds.width - popupW) / 2) : undefined,
+          y: bounds ? Math.round(bounds.y + (bounds.height - popupH) / 2) : undefined,
+          parent: mainWindow || undefined,
+          autoHideMenuBar: true,
+          title: 'Sign in with Google — Who RU',
+          backgroundColor: '#ffffff',
+          resizable: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
+        },
+      };
+    }
     if (/^https?:\/\//i.test(url) && !url.startsWith('http://127.0.0.1:3000')) {
       void shell.openExternal(url);
       return { action: 'deny' };

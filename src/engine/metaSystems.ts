@@ -313,12 +313,6 @@ export function buildRankedLeaderboard(
   clanTag?: string,
 ): Array<{ name: string; region: 'PK' | 'GL'; trophies: number; wins: number; isYou?: boolean }> {
   const base = [
-    { name: '[PKX] Hamza', region: 'PK' as const, trophies: 842, wins: 41 },
-    { name: '[SEA] CaptainNoor', region: 'GL' as const, trophies: 765, wins: 36 },
-    { name: '[LHR] BilalOp', region: 'PK' as const, trophies: 618, wins: 29 },
-    { name: '[ARV] NovaBlade', region: 'GL' as const, trophies: 512, wins: 24 },
-    { name: '[KHI] Tariq99', region: 'PK' as const, trophies: 388, wins: 18 },
-    { name: '[BRV] StormFox', region: 'GL' as const, trophies: 274, wins: 12 },
     {
       name: clanTag ? `[${clanTag}] ${playerName}` : playerName,
       region: 'PK' as const,
@@ -468,7 +462,7 @@ export function generateVictoryCardDataUrl(
 
   ctx.fillStyle = '#d4a353';
   ctx.font = 'bold 24px sans-serif';
-  ctx.fillText('WHO RU  •  FARFX GAMES  •  v1.4.5', 60, 82);
+  ctx.fillText('WHO RU  •  FARFX GAMES  •  v5.1.0', 60, 82);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 62px serif';

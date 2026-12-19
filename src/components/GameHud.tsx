@@ -360,14 +360,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                       Object.values(COLORBLIND_SYMBOLS)[idx % Object.values(COLORBLIND_SYMBOLS).length]
                     : ''}
                 </span>
-                <p className="font-semibold text-white truncate">{p.name}</p>
+                <p className="font-semibold text-white truncate flex items-center justify-center gap-1">
+                  <span className="truncate">{p.name}</span>
+                  {p.isBot && (
+                    <span className="px-1 py-0.5 rounded bg-slate-800 border border-white/15 text-[8px] font-bold text-slate-400 shrink-0">
+                      BOT
+                    </span>
+                  )}
+                </p>
                 <p
                   className="text-[11px] font-medium truncate"
                   style={{ color: ROLES[p.role].color }}
                 >
                   {language === 'ur' ? ROLES[p.role].nameUr : ROLES[p.role].nameEn}
                 </p>
-                {onCommendPlayer && !p.isLocal && (
+                {onCommendPlayer && !p.isLocal && !p.isBot && (
                   <button
                     type="button"
                     onClick={() => onCommendPlayer(p.name)}
@@ -484,7 +491,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Task Progress Bar */}
         {taskBarUpdates !== 'never' && (
-          <div className="px-2.5 py-1.5 sm:px-4 sm:py-2.5 bg-[#070b12]/88 border border-white/12 rounded-lg w-40 sm:w-60 space-y-1 sm:space-y-1.5">
+          <div className="hud-glass px-2.5 py-1.5 sm:px-4 sm:py-2.5 bg-[#070b12]/88 border border-white/12 rounded-lg w-40 sm:w-60 space-y-1 sm:space-y-1.5">
             <div className="flex justify-between text-[11px] sm:text-xs">
               <span className="font-semibold text-slate-200">
                 {showDualBars ? (language === 'ur' ? 'Jahaz Tasks' : 'Ship Tasks') : t.tasksHeader}
@@ -501,7 +508,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
             <div className="w-full h-1.5 sm:h-2 bg-[#141d2e] rounded-full overflow-hidden">
               <div
-                className="h-full bg-emerald-500 transition-all duration-300"
+                className="bar-shimmer h-full bg-emerald-500 transition-all duration-300"
                 style={{ width: commsJammed || taskBarUpdates === 'meetings' ? '0%' : `${shipTaskPct}%` }}
               />
             </div>
@@ -518,7 +525,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Top-Right: Compact Vessel Schematic Minimap */}
-      <div className="absolute top-2 right-2 sm:top-4 sm:right-4 bg-[#070b12]/88 border border-white/12 rounded-lg p-1.5 sm:p-2.5">
+      <div className="hud-glass absolute top-2 right-2 sm:top-4 sm:right-4 bg-[#070b12]/88 border border-white/12 rounded-lg p-1.5 sm:p-2.5">
         <svg viewBox="-28 -44 56 82" className="block w-[76px] h-[102px] sm:w-[118px] sm:h-[156px]">
           <path
             d={mapDef.minimapOutlinePath}
@@ -698,7 +705,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <Sparkles className="w-3.5 h-3.5 text-[#d4a353]" />
           )}
           {language === 'ur' ? roleDef.abilityNameUr : roleDef.abilityNameEn}
-          {localPlayer.abilityCooldown > 0 && ` (${Math.ceil(localPlayer.abilityCooldown)}s)`}
+          {localPlayer.abilityCooldown > 0 && ` (${Math.max(0, Math.ceil(localPlayer.abilityCooldown))}s)`}
         </button>
 
         {localPlayer.team === 'imposter' && localPlayer.alive && (
@@ -710,7 +717,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               <Skull className="w-3.5 h-3.5 text-rose-400" />
               Strike [F]
-              {localPlayer.killCooldown > 0 && ` (${Math.ceil(localPlayer.killCooldown)}s)`}
+              {localPlayer.killCooldown > 0 && ` (${Math.max(0, Math.ceil(localPlayer.killCooldown))}s)`}
             </button>
 
             <button
@@ -728,7 +735,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               <Flame className="w-3.5 h-3.5 text-orange-400" />
               {t.sabotageBtn}
-              {sabotage.cooldown > 0 && ` (${Math.ceil(sabotage.cooldown)}s)`}
+              {sabotage.cooldown > 0 && ` (${Math.max(0, Math.ceil(sabotage.cooldown))}s)`}
             </button>
           </>
         )}

@@ -11,23 +11,35 @@ class SoundEngine {
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.sfxGain = this.ctx.createGain();
-      this.musicGain = this.ctx.createGain();
+    try {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.sfxGain = this.ctx.createGain();
+        this.musicGain = this.ctx.createGain();
 
-      this.sfxGain.connect(this.masterGain);
-      this.musicGain.connect(this.masterGain);
-      this.masterGain.connect(this.ctx.destination);
-      this.applySettings();
+        const limiter = this.ctx.createDynamicsCompressor();
+        limiter.threshold.setValueAtTime(-12, this.ctx.currentTime);
+        limiter.knee.setValueAtTime(18, this.ctx.currentTime);
+        limiter.ratio.setValueAtTime(8, this.ctx.currentTime);
+        limiter.attack.setValueAtTime(0.005, this.ctx.currentTime);
+        limiter.release.setValueAtTime(0.15, this.ctx.currentTime);
+
+        this.sfxGain.connect(this.masterGain);
+        this.musicGain.connect(this.masterGain);
+        this.masterGain.connect(limiter);
+        limiter.connect(this.ctx.destination);
+        this.applySettings();
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
   }
 
   public updateSettings(settings: GameSettings) {
@@ -38,10 +50,11 @@ class SoundEngine {
   private applySettings() {
     if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain || !this.settings) return;
     const now = this.ctx.currentTime;
-    const master = this.settings.muted ? 0 : this.settings.masterVolume;
+    const clamp01 = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.7);
+    const master = this.settings.muted ? 0 : clamp01(this.settings.masterVolume);
     this.masterGain.gain.setTargetAtTime(master, now, 0.05);
-    this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, now, 0.05);
-    this.musicGain.gain.setTargetAtTime(this.settings.musicVolume, now, 0.05);
+    this.sfxGain.gain.setTargetAtTime(clamp01(this.settings.sfxVolume), now, 0.05);
+    this.musicGain.gain.setTargetAtTime(clamp01(this.settings.musicVolume), now, 0.05);
   }
 
   public playSplashChime() {

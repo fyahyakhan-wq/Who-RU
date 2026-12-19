@@ -464,6 +464,97 @@ export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): Lo
   bellDome.position.set(0.85, 1.12, 0.4);
   group.add(bellDome);
 
+  // =========================================================================
+  // v5.0.0 LUXURY LOBBY DECOR: Compass Rose, Chest, Braziers, Halos, Particles
+  // =========================================================================
+  // 1. Rotating glowing compass rose ring beneath the chart table
+  const compassRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(1.72, 1.88, 48)), brassMat);
+  compassRing.rotation.x = -Math.PI / 2;
+  compassRing.position.set(tableCenter.x, 0.046, tableCenter.z);
+  group.add(compassRing);
+  const compassOuter = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.15, 2.22, 48)), rugBorderMat);
+  compassOuter.rotation.x = -Math.PI / 2;
+  compassOuter.position.set(tableCenter.x, 0.044, tableCenter.z);
+  group.add(compassOuter);
+
+  // 2. Interactive-style Glowing Station Rings (Jukebox & Mini-Game)
+  const jukeRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.65, 0.78, 28)), oceanGlowMat);
+  jukeRing.rotation.x = -Math.PI / 2;
+  jukeRing.position.set(jukeboxX - 0.95, 0.045, jukeboxZ);
+  group.add(jukeRing);
+  const dartRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.65, 0.78, 28)), brassMat);
+  dartRing.rotation.x = -Math.PI / 2;
+  dartRing.position.set(minigameX - 0.95, 0.045, minigameZ);
+  group.add(dartRing);
+
+  // 3. Decorative Glowing Treasure Chest beside South bookshelf
+  const chestX = -3.1;
+  const chestZ = roomHalfD - 0.78;
+  const chestBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.62, 0.72)), wainscotingMat);
+  chestBody.position.set(chestX, 0.31, chestZ);
+  group.add(chestBody);
+  const chestBand1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.66, 0.76)), brassMat);
+  chestBand1.position.set(chestX - 0.36, 0.33, chestZ);
+  group.add(chestBand1);
+  const chestBand2 = chestBand1.clone();
+  chestBand2.position.set(chestX + 0.36, 0.33, chestZ);
+  group.add(chestBand2);
+  const chestLid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 1.16, 14, 1, false, 0, Math.PI)), wainscotingMat);
+  chestLid.rotation.z = Math.PI / 2;
+  chestLid.position.set(chestX, 0.62, chestZ);
+  group.add(chestLid);
+  const chestGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.06, 0.16)), lanternGlowMat);
+  chestGlow.position.set(chestX, 0.64, chestZ - 0.28);
+  group.add(chestGlow);
+
+  // 4. Twin Brass Hearth Braziers flanking the fireplace
+  for (const bz of [-1.45, 1.85]) {
+    const ped = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 0.95, 10)), darkMetalMat);
+    ped.position.set(hearthX - 0.35, 0.475, bz);
+    group.add(ped);
+    const bowl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.16, 0.22, 12)), brassMat);
+    bowl.position.set(hearthX - 0.35, 1.0, bz);
+    group.add(bowl);
+    const flame = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.14, 0.34, 8)), emberMat);
+    flame.position.set(hearthX - 0.35, 1.24, bz);
+    group.add(flame);
+  }
+
+  // 5. Brass Chandelier Halo Rings
+  const haloRings: THREE.Mesh[] = [];
+  for (const [lx, ly, lz] of lanternPositions) {
+    const halo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(lx === 0 ? 0.56 : 0.36, 0.028, 8, 28)), brassMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.set(lx, ly + 0.02, lz);
+    group.add(halo);
+    haloRings.push(halo);
+  }
+
+  // 6. Floating Ambient Golden Dust Motes / Fireflies
+  const dustCount = 72;
+  const dustPositions = new Float32Array(dustCount * 3);
+  const dustBaseY = new Float32Array(dustCount);
+  for (let i = 0; i < dustCount; i++) {
+    dustPositions[i * 3] = (Math.random() - 0.5) * (roomHalfW * 1.8);
+    const by = 0.6 + Math.random() * 3.1;
+    dustPositions[i * 3 + 1] = by;
+    dustBaseY[i] = by;
+    dustPositions[i * 3 + 2] = (Math.random() - 0.5) * (roomHalfD * 1.8);
+  }
+  const dustGeo = trackGeo(new THREE.BufferGeometry());
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  const dustMat = trackMat(
+    new THREE.PointsMaterial({
+      color: 0xfde68a,
+      size: 0.09,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    }),
+  );
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  group.add(dustPoints);
+
   const setTheme = (theme: LobbyTheme) => {
     const pal = LOBBY_THEME_COLORS[theme] || LOBBY_THEME_COLORS.royal_gold;
     wallMat.color.setHex(pal.wall);
@@ -473,6 +564,7 @@ export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): Lo
     oceanGlowMat.color.setHex(pal.windowGlow);
     oceanGlowMat.emissive.setHex(pal.windowGlow);
     hemi.color.setHex(pal.hemiTop);
+    dustMat.color.setHex(pal.accent);
   };
   setTheme(initialTheme);
 
@@ -480,7 +572,28 @@ export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): Lo
     fireLight.intensity = 4.2 + Math.sin(elapsed * 8.5) * 0.55 + Math.cos(elapsed * 13.1) * 0.3;
     emberMat.emissiveIntensity = 2.1 + Math.sin(elapsed * 7.2) * 0.4;
     globe.rotation.y = elapsed * 0.45;
-    lanternLights[0].intensity = 5.0 + Math.sin(elapsed * 2.2) * 0.25;
+    wheelGroup.rotation.x = Math.sin(elapsed * 0.55) * 0.14;
+    compassRing.rotation.z = elapsed * 0.18;
+    const pulse = 1 + Math.sin(elapsed * 3.0) * 0.06;
+    jukeRing.scale.setScalar(pulse);
+    dartRing.scale.setScalar(1 + Math.cos(elapsed * 2.6) * 0.05);
+    wardRing.scale.setScalar(1 + Math.sin(elapsed * 2.2) * 0.05);
+    chestGlow.scale.x = 0.94 + Math.sin(elapsed * 2.4) * 0.06;
+    lanternGlowMat.emissiveIntensity = 2.0 + Math.sin(elapsed * 3.4) * 0.22;
+    oceanGlowMat.emissiveIntensity = 1.25 + Math.sin(elapsed * 1.4) * 0.2;
+    for (let i = 0; i < lanternLights.length; i++) {
+      lanternLights[i].intensity = (i === 0 ? 5.0 : 3.2) + Math.sin(elapsed * (2.2 + i * 0.7)) * 0.28;
+    }
+    for (let i = 0; i < haloRings.length; i++) {
+      haloRings[i].rotation.z = elapsed * (0.25 + i * 0.08);
+    }
+    // Gentle floating golden dust drift
+    const attr = dustGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < dustCount; i++) {
+      attr.setY(i, dustBaseY[i] + Math.sin(elapsed * 0.75 + i * 0.6) * 0.22);
+    }
+    attr.needsUpdate = true;
+    dustPoints.rotation.y = elapsed * 0.03;
   };
 
   const dispose = () => {

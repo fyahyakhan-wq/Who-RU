@@ -40,6 +40,7 @@ import type {
 import { PLAYER_PALETTE } from '../types/game';
 import type { PlayerProfile } from '../engine/progression';
 import { buildQrMatrix, makeRoomShareUrl } from '../engine/metaSystems';
+import { sanitizeText } from '../engine/safeStorage';
 import {
   ACHIEVEMENTS_LIST,
   CAMPAIGN_CHAPTERS,
@@ -150,27 +151,37 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
   };
 
   const handleAddFriendByTag = () => {
-    const clean = searchTag.trim();
-    if (!clean) return;
-    const tag = clean.includes('#') ? clean : `${clean}#${Math.floor(1000 + Math.random() * 9000)}`;
-    const name = tag.split('#')[0] || 'Sailor';
-    if (social.friends.some((f) => f.tag.toLowerCase() === tag.toLowerCase())) {
-      onToast(`${tag} is already in your Friends list.`);
+    const clean = sanitizeText(searchTag, 24);
+    if (!clean || !/^[A-Za-z0-9_ .-]+#\d{4}$/.test(clean)) {
+      onToast(isUr ? 'Asli player tag dalein (misal: Ali#1234).' : 'Enter a valid real player tag (e.g. Ali#1234).');
+      return;
+    }
+    if (clean.toLowerCase() === social.myTag.toLowerCase()) {
+      onToast(isUr ? 'Aap apna hi tag add nahi kar sakte.' : 'You cannot add your own tag.');
+      return;
+    }
+    const name = clean.split('#')[0].trim();
+    if (/^bot\b/i.test(name)) {
+      onToast(isUr ? 'Bots ko friend nahi banaya ja sakta!' : 'AI bots cannot be added as friends.');
+      return;
+    }
+    if (social.friends.some((f) => f.tag.toLowerCase() === clean.toLowerCase())) {
+      onToast(`${clean} is already in your Friends list.`);
       return;
     }
     onUpdateSocial((prev) => ({
       ...prev,
       requests: [
-        { id: `req_${Date.now()}`, name, tag, direction: 'sent', createdAt: Date.now() },
+        { id: `req_${Date.now()}`, name, tag: clean, direction: 'sent', createdAt: Date.now() },
         ...prev.requests,
       ],
       activityFeed: [
-        { id: `act_${Date.now()}`, textEn: `Sent friend request to ${tag}`, textUr: `${tag} ko friend request bheji`, createdAt: Date.now() },
+        { id: `act_${Date.now()}`, textEn: `Sent friend request to ${clean}`, textUr: `${clean} ko friend request bheji`, createdAt: Date.now() },
         ...prev.activityFeed.slice(0, 14),
       ],
     }));
     setSearchTag('');
-    onToast(`Friend request sent to ${tag}!`);
+    onToast(`Friend request sent to ${clean}!`);
   };
 
   const tabs: Array<{ id: ExpansionHubTab; label: string; icon: React.ReactNode; badge?: number }> = [
@@ -311,7 +322,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 <input
                   value={searchTag}
                   onChange={(e) => setSearchTag(e.target.value)}
-                  placeholder="Enter player name or Name#1234..."
+                  placeholder="Enter real player tag (Name#1234)..."
                   className="flex-1 px-3 py-2 rounded-lg bg-[#070b12] border border-white/15 text-white text-xs"
                 />
                 <button
@@ -350,6 +361,18 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
               {friendSubTab === 'list' && (
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                   <div className="md:col-span-7 space-y-2">
+                    {sortedFriends.length === 0 && (
+                      <div className="p-4 rounded-xl bg-[#070b12] border border-white/10 text-center space-y-1">
+                        <p className="text-white font-semibold">
+                          {isUr ? 'Abhi koi dost add nahi hai' : 'No friends added yet'}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {isUr
+                            ? 'Apna #Tag ya link real doston ko bhejein — AI bots friend nahi ban sakte.'
+                            : 'Share your #Tag or invite link with real players — AI bots cannot be added as friends.'}
+                        </p>
+                      </div>
+                    )}
                     {sortedFriends.map((f) => {
                       const canGift = f.lastGiftDate !== today;
                       const inParty = social.partyMembers.includes(f.id);
@@ -521,7 +544,11 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (refInput.trim().length < 3) return;
+                            const code = refInput.trim();
+                            if (!/^[A-Za-z0-9_ .-]+#\d{4}$/.test(code) || code.toLowerCase() === social.myTag.toLowerCase()) {
+                              onToast(isUr ? 'Apne dost ka asli Tag dalein (Name#1234).' : 'Enter a real friend tag (Name#1234), not your own.');
+                              return;
+                            }
                             onUpdateSocial((prev) => ({ ...prev, referralUsed: true }));
                             onAwardCoins(250, 100, 'Referral Bonus');
                           }}
@@ -553,7 +580,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                                 ...prev,
                                 requests: prev.requests.filter((x) => x.id !== r.id),
                                 friends: [
-                                  { id: `fr_${Date.now()}`, name: r.name, tag: r.tag, status: 'online', mutualCount: 1, friendshipLevel: 1, gamesTogether: 0, winsAgainst: 0 },
+                                  { id: `fr_${Date.now()}`, name: r.name, tag: r.tag, status: 'online', mutualCount: 0, friendshipLevel: 1, gamesTogether: 0, winsAgainst: 0 },
                                   ...prev.friends,
                                 ],
                               }))
@@ -579,7 +606,11 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
               {friendSubTab === 'recent' && (
                 <div className="space-y-2">
                   {social.recentPlayers.length === 0 ? (
-                    <p className="text-slate-400">Play a match to see recently met crewmates here!</p>
+                    <p className="text-slate-400">
+                      {isUr
+                        ? 'Online asli players ke sath khelein — AI bots yahan kabhi add nahi hote.'
+                        : 'Play online with real players to see them here — AI bots are never added.'}
+                    </p>
                   ) : (
                     <>
                       <button
@@ -588,26 +619,28 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                           onUpdateSocial((prev) => {
                             const existing = new Set(prev.friends.map((f) => f.tag));
                             const additions = prev.recentPlayers
-                              .filter((rp) => !existing.has(rp.tag))
+                              .filter((rp) => !rp.id.toLowerCase().startsWith('bot_') && !existing.has(rp.tag))
                               .map((rp) => ({
                                 id: `fr_${rp.id}`,
                                 name: rp.name,
                                 tag: rp.tag,
                                 status: 'online' as const,
-                                mutualCount: 1,
+                                mutualCount: 0,
                                 friendshipLevel: 1,
                                 gamesTogether: 1,
                                 winsAgainst: 0,
                               }));
                             return { ...prev, friends: [...additions, ...prev.friends] };
                           });
-                          onToast('Added all recent crewmates!');
+                          onToast('Added all recent real players!');
                         }}
                         className="px-3 py-1.5 rounded-lg bg-[#d4a353] text-[#070b12] font-bold"
                       >
-                        Add All Crewmates
+                        Add All Real Players
                       </button>
-                      {social.recentPlayers.map((rp) => (
+                      {social.recentPlayers
+                        .filter((rp) => !rp.id.toLowerCase().startsWith('bot_'))
+                        .map((rp) => (
                         <div key={rp.id} className="p-2.5 rounded-xl bg-[#070b12] border border-white/10 flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <span className="w-3.5 h-3.5 rounded-sm" style={{ backgroundColor: rp.color }} />
@@ -621,7 +654,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                                 ...prev,
                                 friends: prev.friends.some((f) => f.tag === rp.tag)
                                   ? prev.friends
-                                  : [{ id: `fr_${rp.id}`, name: rp.name, tag: rp.tag, status: 'online', mutualCount: 1, friendshipLevel: 1, gamesTogether: 1, winsAgainst: 0 }, ...prev.friends],
+                                  : [{ id: `fr_${rp.id}`, name: rp.name, tag: rp.tag, status: 'online', mutualCount: 0, friendshipLevel: 1, gamesTogether: 1, winsAgainst: 0 }, ...prev.friends],
                               }))
                             }
                             className="px-2.5 py-1 rounded bg-sky-950/70 border border-sky-500/40 text-sky-200 font-bold"
@@ -656,6 +689,9 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
               {/* Activity Feed */}
               <div className="p-3 rounded-xl bg-[#070b12] border border-white/10 space-y-1">
                 <p className="text-[11px] font-bold text-[#d4a353] uppercase">Friend Activity Feed</p>
+                {social.activityFeed.length === 0 && (
+                  <p className="text-[11px] text-slate-500">{isUr ? 'Abhi koi activity nahi.' : 'No activity yet — play a match to start!'}</p>
+                )}
                 {social.activityFeed.slice(0, 5).map((item) => (
                   <p key={item.id} className="text-[11px] text-slate-300">• {isUr ? item.textUr : item.textEn}</p>
                 ))}
@@ -700,6 +736,9 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <p className="font-bold text-slate-200">Clan Events & RSVP</p>
+                  {social.clanEvents.length === 0 && (
+                    <p className="text-[11px] text-slate-500">{isUr ? 'Koi clan event scheduled nahi hai.' : 'No clan events scheduled yet.'}</p>
+                  )}
                   {social.clanEvents.map((ev) => (
                     <div key={ev.id} className="p-2 rounded bg-[#0e1626] border border-white/10 flex items-center justify-between">
                       <div>
@@ -736,6 +775,9 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 <div className="p-3 rounded-xl bg-[#070b12] border border-white/10 space-y-2">
                   <p className="font-bold text-white">Private Clan Chat</p>
                   <div className="h-24 overflow-y-auto space-y-1 text-[11px]">
+                    {social.clanChat.length === 0 && (
+                      <p className="text-slate-500">{isUr ? 'Abhi koi message nahi.' : 'No clan messages yet.'}</p>
+                    )}
                     {social.clanChat.map((c) => (
                       <p key={c.id}><strong className="text-[#d4a353]">{c.sender}:</strong> <span className="text-slate-200">{c.text}</span></p>
                     ))}
@@ -743,16 +785,17 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (!clanMsg.trim()) return;
+                      const clean = sanitizeText(clanMsg, 180);
+                      if (!clean) return;
                       onUpdateSocial((prev) => ({
                         ...prev,
-                        clanChat: [...prev.clanChat.slice(-25), { id: `cc_${Date.now()}`, sender: social.myTag.split('#')[0], text: clanMsg.trim(), ts: Date.now() }],
+                        clanChat: [...prev.clanChat.slice(-25), { id: `cc_${Date.now()}`, sender: social.myTag.split('#')[0], text: clean, ts: Date.now() }],
                       }));
                       setClanMsg('');
                     }}
                     className="flex gap-1.5"
                   >
-                    <input value={clanMsg} onChange={(e) => setClanMsg(e.target.value)} placeholder="Clan message..." className="flex-1 px-2 py-1 rounded bg-[#0e1626] border border-white/15 text-white" />
+                    <input maxLength={180} value={clanMsg} onChange={(e) => setClanMsg(e.target.value)} placeholder="Clan message..." className="flex-1 px-2 py-1 rounded bg-[#0e1626] border border-white/15 text-white" />
                     <button type="submit" className="px-3 py-1 rounded bg-[#d4a353] text-[#070b12] font-bold">Send</button>
                   </form>
                 </div>
@@ -760,6 +803,9 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 {/* Trading Post */}
                 <div className="p-3 rounded-xl bg-[#070b12] border border-white/10 space-y-2">
                   <p className="font-bold text-amber-300">Cosmetic Trading Post</p>
+                  {social.trades.length === 0 && (
+                    <p className="text-[11px] text-slate-500">{isUr ? 'Abhi koi real trade offer nahi hai.' : 'No live trade offers yet.'}</p>
+                  )}
                   {social.trades.map((tr) => (
                     <div key={tr.id} className="p-2 rounded bg-[#0e1626] border border-white/10 flex items-center justify-between gap-2">
                       <div>
@@ -770,6 +816,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                         type="button"
                         disabled={tr.status === 'done'}
                         onClick={() => {
+                          if (tr.status === 'done') return;
                           onUpdateSocial((prev) => ({
                             ...prev,
                             trades: prev.trades.map((x) => (x.id === tr.id ? { ...x, status: 'done' } : x)),
@@ -788,6 +835,9 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 <div className="p-3 rounded-xl bg-[#070b12] border border-white/10 space-y-2">
                   <p className="font-bold text-white flex items-center gap-1"><Heart className="w-3.5 h-3.5 text-rose-400" /> Cabin Guestbook</p>
                   <div className="max-h-20 overflow-y-auto space-y-1 text-[11px]">
+                    {social.guestbook.length === 0 && (
+                      <p className="text-slate-500">{isUr ? 'Guestbook khali hai — pehla note likhein!' : 'Guestbook is empty — leave the first note!'}</p>
+                    )}
                     {social.guestbook.map((g) => (
                       <p key={g.id}><strong className="text-sky-300">{g.author}:</strong> {g.message}</p>
                     ))}
@@ -795,16 +845,17 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (!guestText.trim()) return;
+                      const clean = sanitizeText(guestText, 140);
+                      if (!clean) return;
                       onUpdateSocial((prev) => ({
                         ...prev,
-                        guestbook: [...prev.guestbook.slice(-15), { id: `gb_${Date.now()}`, author: social.myTag, message: guestText.trim() }],
+                        guestbook: [...prev.guestbook.slice(-15), { id: `gb_${Date.now()}`, author: social.myTag, message: clean }],
                       }));
                       setGuestText('');
                     }}
                     className="flex gap-1.5"
                   >
-                    <input value={guestText} onChange={(e) => setGuestText(e.target.value)} placeholder="Sign guestbook..." className="flex-1 px-2 py-1 rounded bg-[#0e1626] border border-white/15 text-white" />
+                    <input maxLength={140} value={guestText} onChange={(e) => setGuestText(e.target.value)} placeholder="Sign guestbook..." className="flex-1 px-2 py-1 rounded bg-[#0e1626] border border-white/15 text-white" />
                     <button type="submit" className="px-2.5 py-1 rounded bg-sky-500 text-[#050b09] font-bold">Sign</button>
                   </form>
                 </div>

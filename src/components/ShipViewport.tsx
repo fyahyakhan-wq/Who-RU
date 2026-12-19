@@ -72,6 +72,7 @@ export interface ShipViewportProps {
   lobbyPlayersRef?: React.MutableRefObject<LobbyPlayer[]>;
   lobbyRemotePosRef?: React.MutableRefObject<Map<string, { x: number; z: number; yaw: number; speed: number }>>;
   onLobbyLocalMove?: (x: number, z: number, yaw: number, speed: number) => void;
+  moveSpeedMult?: number;
 }
 
 export const ShipViewport: React.FC<ShipViewportProps> = ({
@@ -105,11 +106,14 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   lobbyPlayersRef,
   lobbyRemotePosRef,
   onLobbyLocalMove,
+  moveSpeedMult = 1,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const moveSpeedMultRef = useRef(moveSpeedMult);
+  moveSpeedMultRef.current = Number.isFinite(moveSpeedMult) ? Math.max(0.6, Math.min(2.0, moveSpeedMult)) : 1;
   const mapIdRef = useRef<MapId>(mapId);
   mapIdRef.current = mapId;
   const weatherRef = useRef<WeatherMode>(weatherMode);
@@ -583,6 +587,20 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     const onContextLost = (e: Event) => {
       e.preventDefault();
     };
+    const onContextRestored = () => {
+      applyQuality();
+    };
+    const clearStuckKeys = () => {
+      for (const k of Object.keys(keys)) keys[k] = false;
+      isDragging = false;
+      if (mobileMoveRef?.current) {
+        mobileMoveRef.current.x = 0;
+        mobileMoveRef.current.y = 0;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) clearStuckKeys();
+    };
 
     let lookTouchId: number | null = null;
     let lastTouchX = 0;
@@ -643,7 +661,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     canvas.addEventListener('touchcancel', onTouchEnd);
     document.addEventListener('pointerlockchange', onPointerLockChangeEvt);
     window.addEventListener('resize', onResize);
+    window.addEventListener('blur', clearStuckKeys);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -805,8 +826,18 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       });
     };
 
+    let lastRenderAt = 0;
     const tick = () => {
       if (disposed) return;
+
+      const capFps = settingsRef.current.fpsCap || 60;
+      const minIntervalMs = capFps >= 120 ? 0 : 1000 / Math.max(24, capFps);
+      const nowMs = performance.now();
+      if (!isSoftwareGl && minIntervalMs > 0 && nowMs - lastRenderAt < minIntervalMs - 1) {
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
+      lastRenderAt = nowMs;
 
       timer.update();
       const dt = Math.min(0.05, timer.getDelta());
@@ -816,6 +847,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       const activeMap = getMapDefinition(currentMapId);
 
       if (currentMode !== lastViewportMode) {
+        clearStuckKeys();
         if (currentMode === 'intro_cinematic') {
           introElapsed = 0;
           introPhase2Triggered = false;
@@ -862,15 +894,31 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           const speed = 3.8 * moveMag;
           const sinY = Math.sin(lobbyLocalPos.yaw);
           const cosY = Math.cos(lobbyLocalPos.yaw);
-          const vx = (-sinY * fwd + cosY * str) * speed * dt;
-          const vz = (-cosY * fwd - sinY * str) * speed * dt;
+          let vx = -sinY * fwd + cosY * str;
+          let vz = -cosY * fwd - sinY * str;
+          const vLen = Math.hypot(vx, vz) || 1;
+          vx = (vx / vLen) * speed * dt;
+          vz = (vz / vLen) * speed * dt;
           const nextX = THREE.MathUtils.clamp(lobbyLocalPos.x + vx, -lobbyRoomWorld.roomHalfW, lobbyRoomWorld.roomHalfW);
           const nextZ = THREE.MathUtils.clamp(lobbyLocalPos.z + vz, -lobbyRoomWorld.roomHalfD, lobbyRoomWorld.roomHalfD);
-          // Avoid walking straight through central round chart table
-          const dTable = Math.hypot(nextX - lobbyRoomWorld.tableCenter.x, nextZ - lobbyRoomWorld.tableCenter.z);
+          // Smooth slide around central round chart table
+          const dxT = nextX - lobbyRoomWorld.tableCenter.x;
+          const dzT = nextZ - lobbyRoomWorld.tableCenter.z;
+          const dTable = Math.hypot(dxT, dzT);
           if (dTable > 1.85) {
             lobbyLocalPos.x = nextX;
             lobbyLocalPos.z = nextZ;
+          } else if (dTable > 0.001) {
+            lobbyLocalPos.x = THREE.MathUtils.clamp(
+              lobbyRoomWorld.tableCenter.x + (dxT / dTable) * 1.86,
+              -lobbyRoomWorld.roomHalfW,
+              lobbyRoomWorld.roomHalfW,
+            );
+            lobbyLocalPos.z = THREE.MathUtils.clamp(
+              lobbyRoomWorld.tableCenter.z + (dzT / dTable) * 1.86,
+              -lobbyRoomWorld.roomHalfD,
+              lobbyRoomWorld.roomHalfD,
+            );
           }
           curSpeed = speed;
         }
@@ -1107,9 +1155,18 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           const forward = THREE.MathUtils.clamp(rawForward, -1, 1);
           const strafe = THREE.MathUtils.clamp(rawStrafe, -1, 1);
 
+          // NaN/finite coordinate recovery guard
+          if (!Number.isFinite(local.x) || !Number.isFinite(local.z)) {
+            const safeSpawn = activeMap.saloonSpawns[0] || { x: 0, z: 0 };
+            local.x = safeSpawn.x;
+            local.z = safeSpawn.z;
+          }
+          if (!Number.isFinite(local.yaw)) local.yaw = 0;
+          if (!Number.isFinite(local.pitch)) local.pitch = 0;
+
           if (local.alive && !local.inVent) {
             const sprinting = keys['ShiftLeft'] || keys['ShiftRight'] || joy.sprint;
-            const moveSpeed = sprinting ? 6.6 : 4.6;
+            const moveSpeed = (sprinting ? 6.6 : 4.6) * moveSpeedMultRef.current;
 
             if (Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05) {
               const sinY = Math.sin(local.yaw);
@@ -1129,8 +1186,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
                 0.62,
                 currentMapId,
               );
-              local.x = resolved.x;
-              local.z = resolved.z;
+              local.x = Number.isFinite(resolved.x) ? resolved.x : local.x;
+              local.z = Number.isFinite(resolved.z) ? resolved.z : local.z;
               local.speed = moveSpeed * mag;
 
               stepAccumulator += dt * (sprinting ? 2.8 : 2.0);
@@ -1147,16 +1204,24 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           if (!local.alive) {
             const sinY = Math.sin(local.yaw);
             const cosY = Math.cos(local.yaw);
-            local.x = THREE.MathUtils.clamp(
-              local.x + (-sinY * forward + cosY * strafe) * 7 * dt,
-              activeMap.boundsClamp.xMin,
-              activeMap.boundsClamp.xMax,
-            );
-            local.z = THREE.MathUtils.clamp(
-              local.z + (-cosY * forward - sinY * strafe) * 7 * dt,
-              activeMap.boundsClamp.zMin,
-              activeMap.boundsClamp.zMax,
-            );
+            let gvx = -sinY * forward + cosY * strafe;
+            let gvz = -cosY * forward - sinY * strafe;
+            const gLen = Math.hypot(gvx, gvz);
+            const gMag = Math.min(1, Math.hypot(forward, strafe));
+            if (gLen > 0.001 && gMag > 0.05) {
+              gvx = (gvx / gLen) * 7 * gMag * dt;
+              gvz = (gvz / gLen) * 7 * gMag * dt;
+              local.x = THREE.MathUtils.clamp(
+                local.x + gvx,
+                activeMap.boundsClamp.xMin,
+                activeMap.boundsClamp.xMax,
+              );
+              local.z = THREE.MathUtils.clamp(
+                local.z + gvz,
+                activeMap.boundsClamp.zMin,
+                activeMap.boundsClamp.zMax,
+              );
+            }
           }
 
           const bobOffset =
@@ -1378,7 +1443,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       canvas.removeEventListener('touchcancel', onTouchEnd);
       document.removeEventListener('pointerlockchange', onPointerLockChangeEvt);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('blur', clearStuckKeys);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       if (document.pointerLockElement === canvas) {
         document.exitPointerLock?.();
       }

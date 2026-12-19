@@ -327,31 +327,80 @@ export function saveCustomBots(bots: CustomBotConfig[]): void {
   }
 }
 
+const LEGACY_FAKE_FRIEND_IDS = new Set(['fr_seed1', 'fr_seed2']);
+const LEGACY_FAKE_REQUEST_IDS = new Set(['req_seed1']);
+const LEGACY_FAKE_ACTIVITY_IDS = new Set(['act_1', 'act_2']);
+const LEGACY_FAKE_CHAT_IDS = new Set(['cc_1']);
+const LEGACY_FAKE_EVENT_IDS = new Set(['ev_1']);
+const LEGACY_FAKE_TRADE_IDS = new Set(['tr_1']);
+const LEGACY_FAKE_GUESTBOOK_IDS = new Set(['gb_1']);
+
+function isBotRecordId(id: string): boolean {
+  const low = String(id || '').toLowerCase();
+  return low.startsWith('bot_') || low.startsWith('fr_bot_');
+}
+
 export function loadSocialState(playerName: string): SocialExpansionState {
   try {
     const raw = localStorage.getItem(SOCIAL_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SocialExpansionState>;
-      return {
+      const rawFriends = Array.isArray(parsed.friends) ? parsed.friends : [];
+      const cleanFriends = rawFriends.filter(
+        (f) => f && !LEGACY_FAKE_FRIEND_IDS.has(f.id) && !isBotRecordId(f.id),
+      );
+      const rawRequests = Array.isArray(parsed.requests) ? parsed.requests : [];
+      const cleanRequests = rawRequests.filter(
+        (r) => r && !LEGACY_FAKE_REQUEST_IDS.has(r.id) && !isBotRecordId(r.id),
+      );
+      const cleanDms: Record<string, DirectMessage[]> = {};
+      if (parsed.dms && typeof parsed.dms === 'object') {
+        for (const [k, v] of Object.entries(parsed.dms)) {
+          if (LEGACY_FAKE_FRIEND_IDS.has(k) || isBotRecordId(k)) continue;
+          if (Array.isArray(v)) cleanDms[k] = v.filter((m) => m && m.id !== 'dm_1');
+        }
+      }
+      const cleanUnread: Record<string, number> = {};
+      if (parsed.unreadDms && typeof parsed.unreadDms === 'object') {
+        for (const [k, v] of Object.entries(parsed.unreadDms)) {
+          if (LEGACY_FAKE_FRIEND_IDS.has(k) || isBotRecordId(k)) continue;
+          if (Number.isFinite(Number(v)) && Number(v) > 0) cleanUnread[k] = Math.floor(Number(v));
+        }
+      }
+      const rawRecent = Array.isArray(parsed.recentPlayers) ? parsed.recentPlayers : [];
+      const cleanRecent = rawRecent.filter((rp) => rp && !isBotRecordId(rp.id));
+      const cleanParty = (Array.isArray(parsed.partyMembers) ? parsed.partyMembers : []).filter(
+        (id) => !LEGACY_FAKE_FRIEND_IDS.has(id) && !isBotRecordId(id),
+      );
+      const rawFeed = Array.isArray(parsed.activityFeed) ? parsed.activityFeed : [];
+      const cleanFeed = rawFeed.filter((item) => item && !LEGACY_FAKE_ACTIVITY_IDS.has(item.id));
+      const rawChat = Array.isArray(parsed.clanChat) ? parsed.clanChat : [];
+      const cleanChat = rawChat.filter((c) => c && !LEGACY_FAKE_CHAT_IDS.has(c.id));
+      const rawEvents = Array.isArray(parsed.clanEvents) ? parsed.clanEvents : [];
+      const cleanEvents = rawEvents.filter((ev) => ev && !LEGACY_FAKE_EVENT_IDS.has(ev.id));
+      const rawTrades = Array.isArray(parsed.trades) ? parsed.trades : [];
+      const cleanTrades = rawTrades.filter((tr) => tr && !LEGACY_FAKE_TRADE_IDS.has(tr.id));
+      const rawGuestbook = Array.isArray(parsed.guestbook) ? parsed.guestbook : [];
+      const cleanGuestbook = rawGuestbook.filter((g) => g && !LEGACY_FAKE_GUESTBOOK_IDS.has(g.id));
+
+      const migrated: SocialExpansionState = {
         myTag: parsed.myTag || generatePlayerTag(playerName),
         referralUsed: Boolean(parsed.referralUsed),
-        friends: Array.isArray(parsed.friends) ? parsed.friends : [],
-        requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+        friends: cleanFriends,
+        requests: cleanRequests,
         blocked: Array.isArray(parsed.blocked) ? parsed.blocked : [],
-        dms: parsed.dms || {},
-        unreadDms: parsed.unreadDms || {},
-        recentPlayers: Array.isArray(parsed.recentPlayers) ? parsed.recentPlayers : [],
-        partyMembers: Array.isArray(parsed.partyMembers) ? parsed.partyMembers : [],
-        activityFeed: Array.isArray(parsed.activityFeed) ? parsed.activityFeed : [],
-        clanChat: Array.isArray(parsed.clanChat) ? parsed.clanChat : [],
-        clanVaultCoins: Number(parsed.clanVaultCoins || 0),
+        dms: cleanDms,
+        unreadDms: cleanUnread,
+        recentPlayers: cleanRecent,
+        partyMembers: cleanParty,
+        activityFeed: cleanFeed,
+        clanChat: cleanChat,
+        clanVaultCoins: Math.max(0, Math.floor(Number(parsed.clanVaultCoins || 0))),
         clanEmblem: parsed.clanEmblem || 'anchor',
-        clanEvents: Array.isArray(parsed.clanEvents)
-          ? parsed.clanEvents
-          : [{ id: 'ev_1', title: 'Crew Night (PK 9 PM)', whenLabel: 'Tonight 9:00 PM', rsvp: false }],
-        trades: Array.isArray(parsed.trades) ? parsed.trades : [],
+        clanEvents: cleanEvents,
+        trades: cleanTrades,
         commendations: parsed.commendations || { team_player: 0, genius_mind: 0, funny_jester: 0 },
-        guestbook: Array.isArray(parsed.guestbook) ? parsed.guestbook : [],
+        guestbook: cleanGuestbook,
         campaignCleared: Array.isArray(parsed.campaignCleared) ? parsed.campaignCleared : [],
         solvedCases: Array.isArray(parsed.solvedCases) ? parsed.solvedCases : [],
         claimedAchievements: Array.isArray(parsed.claimedAchievements) ? parsed.claimedAchievements : [],
@@ -361,6 +410,20 @@ export function loadSocialState(playerName: string): SocialExpansionState {
         roleTrialsDone: Array.isArray(parsed.roleTrialsDone) ? parsed.roleTrialsDone : [],
         loreFound: Array.isArray(parsed.loreFound) ? parsed.loreFound : [],
       };
+      // Persist cleaned data if any legacy fake records were stripped
+      if (
+        cleanFriends.length !== rawFriends.length ||
+        cleanRequests.length !== rawRequests.length ||
+        cleanRecent.length !== rawRecent.length ||
+        cleanFeed.length !== rawFeed.length ||
+        cleanChat.length !== rawChat.length ||
+        cleanEvents.length !== rawEvents.length ||
+        cleanTrades.length !== rawTrades.length ||
+        cleanGuestbook.length !== rawGuestbook.length
+      ) {
+        saveSocialState(migrated);
+      }
+      return migrated;
     }
   } catch {
     // ignore corrupt JSON
@@ -369,41 +432,21 @@ export function loadSocialState(playerName: string): SocialExpansionState {
   const initial: SocialExpansionState = {
     myTag: generatePlayerTag(playerName),
     referralUsed: false,
-    friends: [
-      { id: 'fr_seed1', name: 'Hamza', tag: 'Hamza#4821', status: 'online', mutualCount: 2, friendshipLevel: 3, gamesTogether: 7, winsAgainst: 4 },
-      { id: 'fr_seed2', name: 'Zoya', tag: 'Zoya#9034', status: 'in_lobby', mutualCount: 1, friendshipLevel: 2, gamesTogether: 3, winsAgainst: 1 },
-    ],
-    requests: [
-      { id: 'req_seed1', name: 'Bilal', tag: 'Bilal#7712', direction: 'incoming', createdAt: Date.now() - 3600_000 },
-    ],
+    friends: [],
+    requests: [],
     blocked: [],
-    dms: {
-      fr_seed1: [
-        { id: 'dm_1', friendId: 'fr_seed1', fromMe: false, text: 'Bhai aaj raat 9 baje crew match lagate hain!', timestamp: Date.now() - 1200_000 },
-      ],
-    },
-    unreadDms: { fr_seed1: 1 },
+    dms: {},
+    unreadDms: {},
     recentPlayers: [],
     partyMembers: [],
-    activityFeed: [
-      { id: 'act_1', textEn: 'v1.4.5 Mega Expansion is live!', textUr: 'v1.4.5 Mega Expansion live ho gaya!', createdAt: Date.now() },
-      { id: 'act_2', textEn: 'Hamza reached First Mate rank!', textUr: 'Hamza First Mate rank par pohanch gaye!', createdAt: Date.now() - 800000 },
-    ],
-    clanChat: [
-      { id: 'cc_1', sender: 'System', text: 'Welcome to your Crew Clan chat!', ts: Date.now() },
-    ],
-    clanVaultCoins: 150,
+    activityFeed: [],
+    clanChat: [],
+    clanVaultCoins: 0,
     clanEmblem: 'anchor',
-    clanEvents: [
-      { id: 'ev_1', title: 'Crew Night (PK 9 PM)', whenLabel: 'Tonight 9:00 PM', rsvp: false },
-    ],
-    trades: [
-      { id: 'tr_1', fromName: 'Zoya#9034', giveLabel: 'Sea Bubbles Trail', wantLabel: 'Crown Hat', status: 'open' },
-    ],
-    commendations: { team_player: 2, genius_mind: 1, funny_jester: 0 },
-    guestbook: [
-      { id: 'gb_1', author: 'Hamza#4821', message: 'Awesome Captain Cabin!' },
-    ],
+    clanEvents: [],
+    trades: [],
+    commendations: { team_player: 0, genius_mind: 0, funny_jester: 0 },
+    guestbook: [],
     campaignCleared: [],
     solvedCases: [],
     claimedAchievements: [],
@@ -453,7 +496,7 @@ export function makeFriendAddUrl(tag: string): string {
 
 export function exportAllProgressJson(profile: PlayerProfile, social: SocialExpansionState, rules: CustomMatchRules): string {
   return JSON.stringify(
-    { app: 'Who RU', version: '1.4.5', exportedAt: new Date().toISOString(), profile, social, rules },
+    { app: 'Who RU', version: '5.1.0', exportedAt: new Date().toISOString(), profile, social, rules },
     null,
     2,
   );

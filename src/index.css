@@ -71,3 +71,46 @@
 .animate-farfx {
   animation: farfxReveal 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@keyframes shimmerBar {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.hud-glass {
+  background: rgba(7, 11, 18, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bar-shimmer {
+  background-size: 200% 100%;
+  background-image: linear-gradient(
+    90deg,
+    rgba(16, 185, 129, 0.95) 0%,
+    rgba(110, 231, 183, 1) 50%,
+    rgba(16, 185, 129, 0.95) 100%
+  );
+  animation: shimmerBar 3.2s linear infinite;
+}
+
+@keyframes softFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-soft-in {
+  animation: softFadeIn 0.22s ease-out both;
+}
+
+@media (hover: none) {
+  button, a {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+input, textarea, select {
+  color-scheme: dark;
+}
+

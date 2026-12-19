@@ -560,8 +560,9 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!msgText.trim()) return;
-                    onSendChat(msgText, secretRadio);
+                    const clean = msgText.replace(/[<>]/g, '').trim().slice(0, 180);
+                    if (!clean) return;
+                    onSendChat(clean, secretRadio);
                     setMsgText('');
                   }}
                   className="p-2.5 flex gap-2"

@@ -464,6 +464,11 @@ export const MetaHubModal: React.FC<MetaHubModalProps> = ({
                   </div>
                 ))}
               </div>
+              <p className="text-[11px] text-slate-400">
+                {isUr
+                  ? 'Sirf asli players ke records dikhaye jaate hain — koi fake leaderboard entries nahi hain.'
+                  : 'Only real player stats are shown — no fake leaderboard entries.'}
+              </p>
             </div>
           )}
 

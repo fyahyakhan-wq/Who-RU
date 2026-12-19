@@ -55,6 +55,7 @@ import {
   type PlayerProfile,
 } from './engine/progression';
 import { soundEngine } from './engine/audio';
+import { clampInt, clampSafeCoins, sanitizeText } from './engine/safeStorage';
 import { ShipViewport, type NearbyPrompt, type ViewportMode } from './components/ShipViewport';
 import { SplashAndMenu } from './components/SplashAndMenu';
 import { TaskMiniGameModal } from './components/TaskMiniGameModal';
@@ -268,6 +269,11 @@ export default function App() {
     } finally {
       setAuthBusy(false);
     }
+  }, []);
+
+  const handleCancelAuth = useCallback(() => {
+    setAuthBusy(false);
+    setAuthError(null);
   }, []);
 
   const handleEmailSignIn = useCallback(async (email: string, pass: string) => {
@@ -1613,7 +1619,7 @@ export default function App() {
       activeCampaignChapterRef.current = null;
       setSocial((prev) => {
         const recentToAdd = summary.players
-          .filter((p) => !p.isLocal)
+          .filter((p) => !p.isLocal && !p.isBot)
           .slice(0, 6)
           .map((p) => ({
             id: p.id,
@@ -1798,6 +1804,7 @@ export default function App() {
 
   const applySabotage = useCallback((type: SabotageType, broadcast = true) => {
     if (type === 'none') return;
+    if (broadcast && sabotageRef.current.active !== 'none') return;
     soundEngine.playAlarm();
     const mapDef = getMapDefinition(activeMapIdRef.current);
     const fixPoints = mapDef.sabotageFixPoints[type].map((fp) => ({ ...fp, fixed: false }));
@@ -2192,6 +2199,9 @@ export default function App() {
                 if (ejectedWasJester) {
                   msgEn = `${victim.name} was THE JESTER — Jester wins solo!`;
                   msgUr = `${victim.name} JESTER thay — Jester akelay jeet gaye!`;
+                } else if (customRulesRef.current.confirmEjects === false) {
+                  msgEn = `${victim.name} was tossed overboard. Role hidden.`;
+                  msgUr = `${victim.name} ko samandar mein phenk diya gaya. Role chhupa hua hai.`;
                 } else {
                   msgEn = `${victim.name} was tossed overboard — they ${
                     ejectedWasImposter ? 'WERE an Imposter!' : 'were NOT an Imposter.'
@@ -2613,6 +2623,7 @@ export default function App() {
             safeSendWs({ type: 'player:move', x, y: 0, z, yaw, speed });
           }
         }}
+        moveSpeedMult={customRules.moveSpeed}
       />
 
       {/* Splash, Main Menu, Profile, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
@@ -2634,6 +2645,7 @@ export default function App() {
           authBusy={authBusy}
           authError={authError}
           onSignIn={handleSignIn}
+          onCancelAuth={handleCancelAuth}
           onEmailSignIn={handleEmailSignIn}
           onEmailSignUp={handleEmailSignUp}
           onSignOut={handleSignOut}
@@ -2682,7 +2694,9 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           onLeaveRoom={handleLeaveRoom}
           onSendLobbyChat={(text) => {
-            safeSendWs({ type: 'room:chat', text });
+            const clean = sanitizeText(text, 180);
+            if (!clean) return;
+            safeSendWs({ type: 'room:chat', text: clean });
           }}
           onLaunchMultiplayer={handleLaunchMultiplayer}
           micEnabled={micEnabled}
@@ -2811,33 +2825,49 @@ export default function App() {
             ? () => handleStartSingleplayer(lastMatchConfigRef.current!)
             : undefined
         }
-        onAddAllCrewmates={() => {
-          if (!gameOver) return;
-          setSocial((prev) => {
-            const added = gameOver.players
-              .filter((p) => !p.isLocal && !prev.friends.some((f) => f.name === p.name))
-              .map((p) => ({
-                id: `fr_${p.id}_${Date.now()}`,
-                name: p.name,
-                tag: `${p.name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'CREW'}#${1000 + (p.name.length * 91) % 8999}`,
-                status: 'online' as const,
-                mutualCount: 1,
-                friendshipLevel: 1,
-                gamesTogether: 1,
-                winsAgainst: 0,
-              }));
-            const next: SocialExpansionState = { ...prev, friends: [...added, ...prev.friends] };
-            saveSocialState(next);
-            return next;
-          });
-          setForensicToast(
-            settings.language === 'ur'
-              ? 'Sab crewmates ko Friend list mein add kar diya!'
-              : 'Added crewmates to your Friends list!',
-          );
-          window.setTimeout(() => setForensicToast(null), 3000);
-        }}
+        onAddAllCrewmates={
+          gameOver && gameOver.players.some((p) => !p.isLocal && !p.isBot)
+            ? () => {
+                if (!gameOver) return;
+                const realPlayers = gameOver.players.filter((p) => !p.isLocal && !p.isBot);
+                if (realPlayers.length === 0) {
+                  setForensicToast(
+                    settings.language === 'ur'
+                      ? 'Bots ko friend nahi banaya ja sakta! Sirf asli players add ho sakte hain.'
+                      : 'AI bots cannot be added as friends — only real players.',
+                  );
+                  window.setTimeout(() => setForensicToast(null), 3000);
+                  return;
+                }
+                setSocial((prev) => {
+                  const added = realPlayers
+                    .filter((p) => !prev.friends.some((f) => f.name === p.name))
+                    .map((p) => ({
+                      id: `fr_${p.id}_${Date.now()}`,
+                      name: p.name,
+                      tag: `${p.name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'CREW'}#${1000 + (p.name.length * 91) % 8999}`,
+                      status: 'online' as const,
+                      mutualCount: 0,
+                      friendshipLevel: 1,
+                      gamesTogether: 1,
+                      winsAgainst: 0,
+                    }));
+                  const next: SocialExpansionState = { ...prev, friends: [...added, ...prev.friends] };
+                  saveSocialState(next);
+                  return next;
+                });
+                setForensicToast(
+                  settings.language === 'ur'
+                    ? 'Asli players ko Friend list mein add kar diya!'
+                    : 'Added real players to your Friends list!',
+                );
+                window.setTimeout(() => setForensicToast(null), 3000);
+              }
+            : undefined
+        }
         onCommendPlayer={(playerName) => {
+          const target = gameOver?.players.find((p) => p.name === playerName);
+          if (!target || target.isLocal || target.isBot) return;
           setSocial((prev) => {
             const next: SocialExpansionState = {
               ...prev,
@@ -2918,8 +2948,10 @@ export default function App() {
           }}
           onSendChat={(text, imposterOnly) => {
             if (!localPlayer) return;
+            const clean = sanitizeText(text, 180);
+            if (!clean) return;
             if (isMultiplayerRef.current) {
-              safeSendWs({ type: 'room:chat', text, imposterOnly });
+              safeSendWs({ type: 'room:chat', text: clean, imposterOnly });
             } else {
               setMeetingChat((prev) => [
                 ...prev.slice(-40),
@@ -2928,7 +2960,7 @@ export default function App() {
                   senderId: localPlayer.id,
                   senderName: localPlayer.name,
                   senderColor: localPlayer.color,
-                  text,
+                  text: clean,
                   timestamp: Date.now(),
                   imposterOnly,
                 },
@@ -3023,8 +3055,8 @@ export default function App() {
           onAwardCoins={(coins, xp, label) => {
             const nextProfile: PlayerProfile = {
               ...profileRef.current,
-              coins: profileRef.current.coins + coins,
-              xp: profileRef.current.xp + xp,
+              coins: clampSafeCoins(profileRef.current.coins, coins),
+              xp: clampSafeCoins(profileRef.current.xp, xp),
             };
             setProfile(nextProfile);
             savePlayerProfile(nextProfile);
@@ -3083,7 +3115,19 @@ export default function App() {
                 rules?: Partial<CustomMatchRules>;
               };
               if (parsed.profile) {
-                const nextProfile = { ...profileRef.current, ...parsed.profile };
+                const p = parsed.profile;
+                const cur = profileRef.current;
+                const nextProfile: PlayerProfile = {
+                  ...cur,
+                  ...p,
+                  coins: clampInt(Number(p.coins ?? cur.coins), 0, 9999999, cur.coins),
+                  xp: clampInt(Number(p.xp ?? cur.xp), 0, 9999999, cur.xp),
+                  trophies: clampInt(Number(p.trophies ?? cur.trophies), 0, 999999, cur.trophies),
+                  matchesPlayed: clampInt(Number(p.matchesPlayed ?? cur.matchesPlayed), 0, 999999, cur.matchesPlayed),
+                  wins: clampInt(Number(p.wins ?? cur.wins), 0, 999999, cur.wins),
+                  kills: clampInt(Number(p.kills ?? cur.kills), 0, 999999, cur.kills),
+                  tasksDone: clampInt(Number(p.tasksDone ?? cur.tasksDone), 0, 999999, cur.tasksDone),
+                };
                 setProfile(nextProfile);
                 savePlayerProfile(nextProfile);
               }

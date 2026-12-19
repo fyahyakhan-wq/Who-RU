@@ -89,6 +89,7 @@ interface SplashAndMenuProps {
   authBusy: boolean;
   authError: string | null;
   onSignIn: () => void;
+  onCancelAuth?: () => void;
   onEmailSignIn: (email: string, pass: string) => void;
   onEmailSignUp: (email: string, pass: string, name: string) => void;
   onSignOut: () => void;
@@ -168,6 +169,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   authBusy,
   authError,
   onSignIn,
+  onCancelAuth,
   onEmailSignIn,
   onEmailSignUp,
   onSignOut,
@@ -248,6 +250,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const [serverDraft, setServerDraft] = useState(serverBaseUrl);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [bgFailed, setBgFailed] = useState(false);
+  const [googlePopupWait, setGooglePopupWait] = useState(false);
+  useEffect(() => {
+    if (!authBusy || authUser) setGooglePopupWait(false);
+  }, [authBusy, authUser]);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [authEmail, setAuthEmail] = useState('');
   const [authPass, setAuthPass] = useState('');
@@ -758,6 +764,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     disabled={authBusy || !authReady}
                     onClick={() => {
                       clickSfx();
+                      setGooglePopupWait(true);
                       onSignIn();
                     }}
                     className="px-3.5 py-2 rounded-lg bg-[#d4a353] text-[#070b12] text-xs font-bold hover:bg-[#e5b86b] disabled:opacity-60 flex items-center gap-1.5 shrink-0"
@@ -767,6 +774,52 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* In-place Google Sign-In popup waiting overlay */}
+              {googlePopupWait && authBusy && !authUser && (
+                <div className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+                  <div className="w-full max-w-sm rounded-2xl bg-[#0c1320] border border-[#d4a353]/50 shadow-2xl p-5 space-y-4 text-center">
+                    <div className="w-11 h-11 mx-auto rounded-full bg-[#d4a353]/15 border border-[#d4a353]/40 flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full border-2 border-[#d4a353] border-t-transparent animate-spin" />
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-bold text-white">
+                        {settings.language === 'ur'
+                          ? 'Google Sign-In Popup Khul Gaya Hai'
+                          : 'Google Sign-In Popup Open'}
+                      </h4>
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        {settings.language === 'ur'
+                          ? 'Samne khule hue Google popup mein apna account chunein — login hote hi game khud sync ho jayega.'
+                          : 'Select your Google account in the popup window right above the game to sign in and sync automatically.'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          setGooglePopupWait(false);
+                          onCancelAuth?.();
+                        }}
+                        className="flex-1 py-2 rounded-lg bg-[#161f33] border border-white/15 text-xs font-semibold text-slate-200 hover:border-white/30"
+                      >
+                        {settings.language === 'ur' ? 'Band Karein' : 'Close'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clickSfx();
+                          onSignIn();
+                        }}
+                        className="flex-1 py-2 rounded-lg bg-[#d4a353] text-[#070b12] text-xs font-bold hover:bg-[#e5b86b]"
+                      >
+                        {settings.language === 'ur' ? 'Dobara Kholein' : 'Re-open Popup'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {!authUser && (
                 <div className="space-y-3 pt-2 border-t border-white/10">
