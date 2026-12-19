@@ -41,6 +41,7 @@ import { PLAYER_PALETTE } from '../types/game';
 import type { PlayerProfile } from '../engine/progression';
 import { buildQrMatrix, makeRoomShareUrl } from '../engine/metaSystems';
 import { sanitizeText } from '../engine/safeStorage';
+import { APP_VERSION } from '../version';
 import {
   ACHIEVEMENTS_LIST,
   CAMPAIGN_CHAPTERS,
@@ -1340,7 +1341,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement('a');
                         a.href = url;
-                        a.download = `who-ru-backup-v1.4.5.json`;
+                        a.download = `who-ru-backup-v${APP_VERSION}.json`;
                         a.click();
                         URL.revokeObjectURL(url);
                         onToast('Backup JSON downloaded!');

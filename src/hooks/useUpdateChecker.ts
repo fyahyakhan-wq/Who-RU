@@ -10,6 +10,9 @@ import {
   OTA_PATCH_MANIFEST_URL,
 } from '../version';
 
+const RELEASE_PATCH_MANIFEST_URL =
+  'https://github.com/fyahyakhan-wq/Who-RU/releases/latest/download/patch-manifest.json';
+
 export interface RemoteVersionInfo {
   version: string;
   build: number;
@@ -255,16 +258,27 @@ async function inspectWebDeltaPlan(targetVersion?: string, targetBuild?: number)
   let remoteManifest = await fetchJsonNoStore<PatchManifest>(OTA_PATCH_MANIFEST_URL);
   let patchBaseUrl = OTA_PATCH_BASE_URL;
 
-  const isRemoteManifestUpToTarget =
-    remoteManifest &&
-    Array.isArray(remoteManifest.files) &&
-    remoteManifest.files.length > 0 &&
-    (!targetVersion ||
-      compareSemver(remoteManifest.version, targetVersion) >= 0 ||
-      (targetBuild && Number(remoteManifest.build || 0) >= targetBuild));
+  const isManifestAtTarget = (m: PatchManifest | null) =>
+    Boolean(
+      m &&
+        Array.isArray(m.files) &&
+        m.files.length > 0 &&
+        (!targetVersion ||
+          compareSemver(m.version, targetVersion) >= 0 ||
+          (targetBuild && Number(m.build || 0) >= targetBuild)),
+    );
+
+  // Fallback to GitHub Release patch-manifest.json asset (different CDN, bypasses raw.githubusercontent.com issues)
+  if (!isManifestAtTarget(remoteManifest)) {
+    const releaseManifest = await fetchJsonNoStore<PatchManifest>(RELEASE_PATCH_MANIFEST_URL);
+    if (isManifestAtTarget(releaseManifest)) {
+      remoteManifest = releaseManifest;
+      patchBaseUrl = OTA_PATCH_BASE_URL;
+    }
+  }
 
   // Fallback to same-origin /patch-manifest.json if ota-patch branch hasn't finished pushing yet
-  if (!isRemoteManifestUpToTarget && typeof window !== 'undefined') {
+  if (!isManifestAtTarget(remoteManifest) && typeof window !== 'undefined') {
     const originManifest = await fetchJsonNoStore<PatchManifest>('/patch-manifest.json');
     if (
       originManifest &&
@@ -474,6 +488,7 @@ export function useUpdateChecker() {
       }
 
       // Attach binary size & direct asset download URL from GitHub Release as fallback
+      // Keep delta size priority: we inspect patch-manifest right below before showing 161 MB EXE size.
       if (relManifest && compareSemver(relManifest.version, best.version) >= 0) {
         best = {
           ...best,
@@ -491,23 +506,45 @@ export function useUpdateChecker() {
       if (isNewer) {
         const electronBridge = getElectronBridge();
         if (electronBridge?.inspectDeltaUpdate) {
-          try {
-            const delta = await electronBridge.inspectDeltaUpdate(OTA_PATCH_MANIFEST_URL);
-            const deltaMatchesTarget =
-              delta.ok &&
-              delta.totalFiles > 0 &&
-              (compareSemver(delta.version, best.version) >= 0 || delta.build >= best.build);
-            if (deltaMatchesTarget) {
-              best = {
-                ...best,
-                fileSizeBytes: delta.deltaBytes,
-                changedFilesCount: delta.changedCount,
-                totalFilesCount: delta.totalFiles,
-                isDeltaPatch: true,
-              };
+          let gotDelta = false;
+          for (const manifestUrl of [OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]) {
+            try {
+              const delta = await electronBridge.inspectDeltaUpdate(manifestUrl);
+              const deltaMatchesTarget =
+                delta.ok &&
+                delta.totalFiles > 0 &&
+                (compareSemver(delta.version, best.version) >= 0 || delta.build >= best.build);
+              if (deltaMatchesTarget) {
+                best = {
+                  ...best,
+                  fileSizeBytes: delta.deltaBytes,
+                  changedFilesCount: delta.changedCount,
+                  totalFilesCount: delta.totalFiles,
+                  isDeltaPatch: true,
+                };
+                gotDelta = true;
+                break;
+              }
+            } catch {
+              // try next manifest mirror
             }
-          } catch {
-            // Keep release fallback size if delta manifest not yet available
+          }
+          // If native inspect failed, still compute true delta size via browser fetch so we don't show 161 MB
+          if (!gotDelta) {
+            try {
+              const webDelta = await inspectWebDeltaPlan(best.version, best.build);
+              if (webDelta && webDelta.totalFiles > 0) {
+                best = {
+                  ...best,
+                  fileSizeBytes: webDelta.deltaBytes,
+                  changedFilesCount: webDelta.changedFiles.length,
+                  totalFilesCount: webDelta.totalFiles,
+                  isDeltaPatch: true,
+                };
+              }
+            } catch {
+              // keep fallback size
+            }
           }
         } else {
           try {
@@ -639,22 +676,28 @@ export function useUpdateChecker() {
           totalBytes: remoteInfo?.fileSizeBytes || 0,
           percent: 0,
         });
-        try {
-          await electronBridge.applyDeltaUpdate(OTA_PATCH_MANIFEST_URL, OTA_PATCH_BASE_URL);
-          return;
-        } catch (deltaErr) {
-          if (!binaryUrl) {
-            setDownloadProgress({
-              active: false,
-              phase: 'error',
-              downloadedBytes: 0,
-              totalBytes: remoteInfo?.fileSizeBytes || 0,
-              percent: 0,
-              errorMsg: deltaErr instanceof Error ? deltaErr.message : '__STILL_PUBLISHING__',
-            });
+        let lastDeltaErr: unknown = null;
+        for (const manifestUrl of [OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]) {
+          try {
+            await electronBridge.applyDeltaUpdate(manifestUrl, OTA_PATCH_BASE_URL);
             return;
+          } catch (deltaErr) {
+            lastDeltaErr = deltaErr;
           }
         }
+        // Do NOT silently fall through to a 161 MB EXE download when delta patch updater exists
+        setDownloadProgress({
+          active: false,
+          phase: 'error',
+          downloadedBytes: 0,
+          totalBytes: remoteInfo?.fileSizeBytes || 0,
+          percent: 0,
+          errorMsg:
+            lastDeltaErr instanceof Error
+              ? `${lastDeltaErr.message} — Please tap Update Now to retry.`
+              : '__STILL_PUBLISHING__',
+        });
+        return;
       }
 
       if (binaryUrl) {
@@ -847,6 +890,7 @@ export function useUpdateChecker() {
             downloadedBytes,
             totalBytes: totalBytes || downloadedBytes,
             percent: 100,
+            errorMsg: `Installer saved (${remoteInfo?.assetName || 'update'}). Open it from Downloads to finish updating!`,
           });
           return;
         }

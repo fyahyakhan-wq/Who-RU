@@ -750,7 +750,13 @@ async function startServer() {
       const candidate = path.resolve(otaDir, rel);
       if (!candidate.startsWith(path.resolve(otaDir))) return next();
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        if (rel === 'index.html' || rel === 'patch-manifest.json' || rel === 'version.json') {
+        if (
+          rel === 'index.html' ||
+          rel === 'patch-manifest.json' ||
+          rel === 'version.json' ||
+          rel === 'sw.js' ||
+          rel === 'ota-hook.js'
+        ) {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         }
         res.sendFile(candidate);

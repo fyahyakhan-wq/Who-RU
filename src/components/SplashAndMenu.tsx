@@ -476,7 +476,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         {updater.downloadProgress.phase === 'installing'
                           ? t.installingUpdate
                           : updater.downloadProgress.phase === 'done'
-                            ? t.updateComplete
+                            ? updater.downloadProgress.errorMsg || t.updateComplete
                             : updater.downloadProgress.phase === 'error'
                               ? updater.downloadProgress.errorMsg === '__STILL_PUBLISHING__'
                                 ? t.updateStillPublishing

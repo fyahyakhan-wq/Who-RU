@@ -486,6 +486,24 @@ ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) =>
       fs.writeFileSync(dest, fileBuf);
     }
 
+    // Ensure staging/version.json always matches manifest so server.ts activates this OTA patch
+    const stagingVerPath = path.join(staging, 'version.json');
+    const existingVer = readJsonSafe(stagingVerPath);
+    if (!existingVer || Number(existingVer.build || 0) < Number(manifest.build || 0)) {
+      fs.writeFileSync(
+        stagingVerPath,
+        JSON.stringify(
+          {
+            ...(existingVer || {}),
+            version: String(manifest.version || ''),
+            build: Number(manifest.build || 0),
+          },
+          null,
+          2,
+        ),
+      );
+    }
+
     fs.writeFileSync(path.join(staging, 'patch-manifest.json'), JSON.stringify(manifest, null, 2));
 
     sendUpdaterProgress({
@@ -495,9 +513,23 @@ ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) =>
       percent: 100,
     });
 
-    fs.rmSync(otaDist, { recursive: true, force: true });
+    // Windows-safe directory swap (handles antivirus/Chromium EPERM/EBUSY file locks)
     fs.mkdirSync(path.dirname(otaDist), { recursive: true });
-    fs.renameSync(staging, otaDist);
+    let swapped = false;
+    for (let attempt = 0; attempt < 3 && !swapped; attempt++) {
+      try {
+        fs.rmSync(otaDist, { recursive: true, force: true });
+        fs.renameSync(staging, otaDist);
+        swapped = true;
+      } catch {
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      }
+    }
+    if (!swapped) {
+      fs.mkdirSync(otaDist, { recursive: true });
+      fs.cpSync(staging, otaDist, { recursive: true, force: true });
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
     process.env.WHO_RU_OTA_DIR = otaDist;
 
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -541,14 +573,51 @@ ipcMain.handle('updater:download-install', async (_event, downloadUrl) => {
   const destPath = path.join(app.getPath('temp'), `Who-RU-Update-${Date.now()}.exe`);
   try {
     await downloadFileWithProgress(downloadUrl, destPath);
-    const child = spawn(destPath, ['/S'], {
-      detached: true,
-      stdio: 'ignore',
+    const stat = fs.existsSync(destPath) ? fs.statSync(destPath) : null;
+    if (!stat || stat.size < 100 * 1024) {
+      throw new Error('Downloaded installer was incomplete. Please try again.');
+    }
+
+    // Use shell.openPath first so Windows UAC/SmartScreen & NSIS oneClick installer always launch cleanly
+    const openErr = await shell.openPath(destPath);
+    if (openErr) {
+      const child = spawn(destPath, [], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      await new Promise((resolve, reject) => {
+        let done = false;
+        child.once('error', (err) => {
+          if (!done) {
+            done = true;
+            reject(err);
+          }
+        });
+        child.once('spawn', () => {
+          if (!done) {
+            done = true;
+            resolve();
+          }
+        });
+        setTimeout(() => {
+          if (!done) {
+            done = true;
+            resolve();
+          }
+        }, 1200);
+      });
+      child.unref();
+    }
+
+    sendUpdaterProgress({
+      phase: 'done',
+      downloadedBytes: stat.size,
+      totalBytes: stat.size,
+      percent: 100,
     });
-    child.unref();
     setTimeout(() => {
       app.quit();
-    }, 550);
+    }, 900);
     return { ok: true };
   } catch (err) {
     sendUpdaterProgress({
