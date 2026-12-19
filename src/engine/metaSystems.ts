@@ -468,7 +468,7 @@ export function generateVictoryCardDataUrl(
 
   ctx.fillStyle = '#d4a353';
   ctx.font = 'bold 24px sans-serif';
-  ctx.fillText('WHO RU  •  FARFX GAMES  •  v1.4.0', 60, 82);
+  ctx.fillText('WHO RU  •  FARFX GAMES  •  v1.4.5', 60, 82);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 62px serif';

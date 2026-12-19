@@ -906,32 +906,73 @@ export const EjectionOverlay: React.FC<{
   color?: string;
   wasImposter?: boolean;
   wasJester?: boolean;
+  confirmEjects?: boolean;
+  ejectionAnim?: 'plank' | 'cannon' | 'shark';
   language: Language;
-}> = ({ name, color = '#94a3b8', wasImposter, wasJester, language }) => (
-  <div className="fixed inset-0 z-50 bg-[#040914] flex flex-col items-center justify-center p-6 text-center space-y-5">
-    <div
-      className="w-20 h-20 rounded-2xl border-4 border-white/40 shadow-2xl animate-spin"
-      style={{ backgroundColor: color, animationDuration: '4s' }}
-    />
-    <h2 className="font-display text-3xl sm:text-4xl font-bold text-white">
-      {language === 'ur' ? `${name} ko jahaz se nikal diya gaya!` : `${name} was cast overboard!`}
-    </h2>
-    <p
-      className={`text-lg font-bold ${
-        wasJester ? 'text-fuchsia-300' : wasImposter ? 'text-emerald-400' : 'text-rose-400'
-      }`}
-    >
-      {wasJester
-        ? language === 'ur'
-          ? 'Woh JESTER tha — Jester akela JEET gaya!'
-          : 'They were THE JESTER — Jester wins solo!'
-        : wasImposter
-          ? language === 'ur'
-            ? 'Woh IMPOSTER tha!'
-            : 'They were AN IMPOSTER!'
-          : language === 'ur'
-            ? 'Woh masoom Crewmate tha...'
-            : 'They were an innocent Crewmate...'}
-    </p>
-  </div>
-);
+}> = ({
+  name,
+  color = '#94a3b8',
+  wasImposter,
+  wasJester,
+  confirmEjects = true,
+  ejectionAnim = 'plank',
+  language,
+}) => {
+  const isUr = language === 'ur';
+  const titleText =
+    ejectionAnim === 'cannon'
+      ? isUr
+        ? `${name} ko toap se uda diya gaya!`
+        : `${name} was fired from the cannon!`
+      : ejectionAnim === 'shark'
+        ? isUr
+          ? `${name} ko sharks ke samne phenk diya gaya!`
+          : `${name} was fed to the sharks!`
+        : isUr
+          ? `${name} ko jahaz se nikal diya gaya!`
+          : `${name} was cast overboard!`;
+  const badge = ejectionAnim === 'cannon' ? 'CANNON LAUNCH' : ejectionAnim === 'shark' ? 'SHARK BAIT' : 'WALK THE PLANK';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#040914] flex flex-col items-center justify-center p-6 text-center space-y-5">
+      <span className="px-3 py-1 rounded-full bg-white/10 border border-[#d4a353]/40 text-[10px] font-bold tracking-[0.2em] text-[#d4a353]">
+        {badge}
+      </span>
+      <div
+        className={`w-20 h-20 rounded-2xl border-4 border-white/40 shadow-2xl ${
+          ejectionAnim === 'cannon' ? 'animate-bounce' : 'animate-spin'
+        }`}
+        style={{ backgroundColor: color, animationDuration: ejectionAnim === 'cannon' ? '1.1s' : '4s' }}
+      />
+      <h2 className="font-display text-3xl sm:text-4xl font-bold text-white">{titleText}</h2>
+      <p
+        className={`text-lg font-bold ${
+          !confirmEjects
+            ? 'text-slate-300'
+            : wasJester
+              ? 'text-fuchsia-300'
+              : wasImposter
+                ? 'text-emerald-400'
+                : 'text-rose-400'
+        }`}
+      >
+        {!confirmEjects
+          ? isUr
+            ? 'Role raaz rakha gaya hai (Confirm Ejects: OFF)'
+            : 'Their true role remains a mystery (Confirm Ejects: OFF)'
+          : wasJester
+            ? isUr
+              ? 'Woh JESTER tha — Jester akela JEET gaya!'
+              : 'They were THE JESTER — Jester wins solo!'
+            : wasImposter
+              ? isUr
+                ? 'Woh IMPOSTER tha!'
+                : 'They were AN IMPOSTER!'
+              : isUr
+                ? 'Woh masoom Crewmate tha...'
+                : 'They were an innocent Crewmate...'}
+      </p>
+    </div>
+  );
+};
+

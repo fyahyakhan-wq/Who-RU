@@ -39,6 +39,7 @@ import { useT } from '../i18n/translations';
 import { getLevelInfo } from '../engine/progression';
 import { getMapDefinition } from '../engine/shipLayout';
 import { QUICK_EMOTES, generateVictoryCardDataUrl } from '../engine/metaSystems';
+import { COLORBLIND_SYMBOLS } from '../engine/socialAndModes';
 import type { NearbyPrompt } from './ShipViewport';
 
 interface GameHudProps {
@@ -83,6 +84,14 @@ interface GameHudProps {
   onTriggerEmote?: (emote: 'wave' | 'laugh' | 'salute' | 'dance' | 'sus') => void;
   touchScale?: number;
   touchOffsetY?: number;
+  // v1.4.5 Accessibility & End-Screen Upgrades
+  uiOpacity?: number;
+  leftHanded?: boolean;
+  colorblindMode?: boolean;
+  taskBarUpdates?: 'always' | 'meetings' | 'never';
+  onQuickRestart?: () => void;
+  onAddAllCrewmates?: () => void;
+  onCommendPlayer?: (playerName: string) => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -127,6 +136,13 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTriggerEmote,
   touchScale = 1,
   touchOffsetY = 0,
+  uiOpacity = 1,
+  leftHanded = false,
+  colorblindMode = false,
+  taskBarUpdates = 'always',
+  onQuickRestart,
+  onAddAllCrewmates,
+  onCommendPlayer,
 }) => {
   const [emoteOpen, setEmoteOpen] = useState(false);
   const t = useT(language);
@@ -299,16 +315,51 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
+          {/* v1.4.5 Match Heat Map & Seed Summary */}
+          {(gameOver.heatMap?.length || gameOver.seedCode) && (
+            <div className="p-3 bg-[#070b12] border border-sky-500/25 rounded-xl text-left space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                <span>{language === 'ur' ? 'Heat Map Summary' : 'Heat Map & Match Seed'}</span>
+                {gameOver.seedCode && (
+                  <span className="font-mono-tabular text-[#d4a353]">SEED: {gameOver.seedCode}</span>
+                )}
+              </div>
+              {gameOver.heatMap && gameOver.heatMap.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {gameOver.heatMap.slice(0, 8).map((pt, i) => (
+                    <span
+                      key={i}
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                        pt.kind === 'kill'
+                          ? 'bg-rose-950/70 text-rose-200 border border-rose-500/35'
+                          : pt.kind === 'report'
+                            ? 'bg-amber-950/70 text-amber-200 border border-amber-500/35'
+                            : 'bg-sky-950/70 text-sky-200 border border-sky-500/35'
+                      }`}
+                    >
+                      {pt.kind === 'kill' ? '⚔' : pt.kind === 'report' ? '!' : '⚡'} {pt.roomNameEn} ({Math.round(pt.timeSec)}s)
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
-            {gameOver.players.map((p) => (
+            {gameOver.players.map((p, idx) => (
               <div
                 key={p.id}
                 className="p-2.5 bg-[#070b12] border border-white/10 rounded-lg text-xs text-center space-y-1"
               >
                 <span
-                  className="inline-block w-4 h-4 rounded-sm"
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-sm text-[10px] font-bold text-black/80"
                   style={{ backgroundColor: p.color }}
-                />
+                >
+                  {colorblindMode
+                    ? COLORBLIND_SYMBOLS[p.color.toLowerCase()] ||
+                      Object.values(COLORBLIND_SYMBOLS)[idx % Object.values(COLORBLIND_SYMBOLS).length]
+                    : ''}
+                </span>
                 <p className="font-semibold text-white truncate">{p.name}</p>
                 <p
                   className="text-[11px] font-medium truncate"
@@ -316,17 +367,44 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   {language === 'ur' ? ROLES[p.role].nameUr : ROLES[p.role].nameEn}
                 </p>
+                {onCommendPlayer && !p.isLocal && (
+                  <button
+                    type="button"
+                    onClick={() => onCommendPlayer(p.name)}
+                    className="mt-1 px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/35 text-[9px] font-bold text-emerald-200 hover:border-emerald-400"
+                  >
+                    + Commend
+                  </button>
+                )}
               </div>
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {onQuickRestart && (
+              <button
+                type="button"
+                onClick={onQuickRestart}
+                className="px-6 py-3 bg-emerald-500 text-[#050b09] font-bold rounded-lg hover:bg-emerald-400 text-sm"
+              >
+                {language === 'ur' ? 'Foran Dobara Khelein' : 'Quick Restart'}
+              </button>
+            )}
             <button
               onClick={onReturnToMenu}
-              className="px-8 py-3 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] text-sm"
+              className="px-7 py-3 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] text-sm"
             >
               {t.playAgain}
             </button>
+            {onAddAllCrewmates && (
+              <button
+                type="button"
+                onClick={onAddAllCrewmates}
+                className="px-4 py-3 bg-sky-950/80 border border-sky-400/45 text-sky-200 font-bold rounded-lg hover:border-sky-300 text-sm"
+              >
+                {language === 'ur' ? '+ Sab Ko Friend Banayein' : '+ Add All Friends'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -364,7 +442,14 @@ export const GameHud: React.FC<GameHudProps> = ({
       ? tasks.filter((tk) => myAssigned.has(tk.id))
       : tasks;
   const completedCount = visibleTasks.filter((tk) => tk.completed).length;
+  const requiredShipTasks = tasks.filter((tk) => !tk.isCursedArtifact);
+  const shipDoneCount = requiredShipTasks.filter((tk) => tk.completed).length;
+  const shipTaskPct = requiredShipTasks.length
+    ? Math.round((shipDoneCount / requiredShipTasks.length) * 100)
+    : 0;
   const taskPct = visibleTasks.length ? Math.round((completedCount / visibleTasks.length) * 100) : 0;
+  const showDualBars =
+    localPlayer.team === 'crewmate' && visibleTasks.length !== requiredShipTasks.length;
   const commsJammed = sabotage.active === 'comms' && localPlayer.team === 'crewmate';
 
   return (
@@ -398,20 +483,38 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Task Progress Bar */}
-        <div className="px-2.5 py-1.5 sm:px-4 sm:py-2.5 bg-[#070b12]/88 border border-white/12 rounded-lg w-40 sm:w-60 space-y-1 sm:space-y-1.5">
-          <div className="flex justify-between text-[11px] sm:text-xs">
-            <span className="font-semibold text-slate-200">{t.tasksHeader}</span>
-            <span className="font-mono-tabular text-[#d4a353]">
-              {commsJammed ? 'JAMMED' : `${completedCount}/${visibleTasks.length}`}
-            </span>
+        {taskBarUpdates !== 'never' && (
+          <div className="px-2.5 py-1.5 sm:px-4 sm:py-2.5 bg-[#070b12]/88 border border-white/12 rounded-lg w-40 sm:w-60 space-y-1 sm:space-y-1.5">
+            <div className="flex justify-between text-[11px] sm:text-xs">
+              <span className="font-semibold text-slate-200">
+                {showDualBars ? (language === 'ur' ? 'Jahaz Tasks' : 'Ship Tasks') : t.tasksHeader}
+              </span>
+              <span className="font-mono-tabular text-[#d4a353]">
+                {commsJammed
+                  ? 'JAMMED'
+                  : taskBarUpdates === 'meetings'
+                    ? language === 'ur'
+                      ? 'Meeting pe'
+                      : 'Hidden'
+                    : `${shipDoneCount}/${requiredShipTasks.length}`}
+              </span>
+            </div>
+            <div className="w-full h-1.5 sm:h-2 bg-[#141d2e] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: commsJammed || taskBarUpdates === 'meetings' ? '0%' : `${shipTaskPct}%` }}
+              />
+            </div>
+            {showDualBars && !commsJammed && (
+              <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
+                <span>{language === 'ur' ? 'Mere Tasks' : 'My Tasks'}</span>
+                <span className="font-mono-tabular text-sky-300 font-semibold">
+                  {completedCount}/{visibleTasks.length} ({taskPct}%)
+                </span>
+              </div>
+            )}
           </div>
-          <div className="w-full h-1.5 sm:h-2 bg-[#141d2e] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-300"
-              style={{ width: commsJammed ? '0%' : `${taskPct}%` }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Top-Right: Compact Vessel Schematic Minimap */}
@@ -531,8 +634,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               resetJoystick();
             }}
             onPointerCancel={resetJoystick}
-            style={{ transform: `scale(${touchScale}) translateY(${-touchOffsetY}px)` }}
-            className="absolute bottom-14 left-3 sm:bottom-24 sm:left-6 pointer-events-auto touch-none w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#070b12]/70 border-2 border-[#d4a353]/45 flex items-center justify-center origin-bottom-left"
+            style={{ transform: `scale(${touchScale}) translateY(${-touchOffsetY}px)`, opacity: uiOpacity }}
+            className={`absolute bottom-14 sm:bottom-24 ${leftHanded ? 'right-3 sm:right-6 origin-bottom-right' : 'left-3 sm:left-6 origin-bottom-left'} pointer-events-auto touch-none w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#070b12]/70 border-2 border-[#d4a353]/45 flex items-center justify-center`}
           >
             <div
               className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-[#d4a353]/85 border border-white/40 pointer-events-none"
@@ -549,7 +652,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               setTouchSprint(next);
               mobileMoveRef.current.sprint = next;
             }}
-            className={`absolute bottom-16 right-3 sm:bottom-28 sm:right-6 pointer-events-auto px-3 py-2 sm:px-4 sm:py-3 rounded-xl border text-[11px] sm:text-xs font-bold uppercase tracking-wider ${
+            style={{ opacity: uiOpacity }}
+            className={`absolute bottom-16 sm:bottom-28 ${leftHanded ? 'left-3 sm:left-6' : 'right-3 sm:right-6'} pointer-events-auto px-3 py-2 sm:px-4 sm:py-3 rounded-xl border text-[11px] sm:text-xs font-bold uppercase tracking-wider ${
               touchSprint
                 ? 'bg-[#d4a353] border-white/40 text-[#070b12]'
                 : 'bg-[#070b12]/80 border-white/20 text-slate-200'
@@ -561,7 +665,10 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Bottom-Center Action Dock */}
-      <div className="absolute bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 pointer-events-auto flex flex-wrap justify-center items-center gap-1 sm:gap-2 px-2 py-1.5 sm:px-3 sm:py-2 bg-[#070b12]/92 border border-white/15 rounded-xl max-w-[calc(100vw-1rem)]">
+      <div
+        style={{ opacity: uiOpacity }}
+        className="absolute bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 pointer-events-auto flex flex-wrap justify-center items-center gap-1 sm:gap-2 px-2 py-1.5 sm:px-3 sm:py-2 bg-[#070b12]/92 border border-white/15 rounded-xl max-w-[calc(100vw-1rem)]"
+      >
         <button
           onClick={() => onActionKey('E')}
           disabled={!nearPrompt || (nearPrompt.kind !== 'task' && nearPrompt.kind !== 'bell' && nearPrompt.kind !== 'fix')}
@@ -782,63 +889,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="truncate">{p.name}</span>
                   </button>
                 ))}
-            </div>
-          </div>
-        </div>
-      )}
-      {/* ESC Pause Menu Overlay */}
-      {paused && (
-        <div className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center bg-[#04070d]/82 backdrop-blur-sm px-4">
-          <div className="w-full max-w-sm bg-[#0c1320] border border-[#d4a353]/50 rounded-2xl p-6 space-y-4 text-center">
-            <div>
-              <h2 className="font-display text-2xl font-extrabold text-[#f4efe6] tracking-wide">
-                {language === 'ur' ? 'Game Paused' : 'PAUSED'}
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                {language === 'ur' ? 'ESC dabayein resume karne ke liye' : 'Press ESC anytime to resume'}
-              </p>
-            </div>
-            <div className="space-y-2.5">
-              <button
-                onClick={onTogglePause}
-                className="w-full py-2.5 px-4 bg-[#d4a353] text-[#070b12] font-bold rounded-lg hover:bg-[#e5b86b] text-sm flex items-center justify-center gap-2"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                {language === 'ur' ? 'Wapas Khelein (Resume)' : 'Resume Match'}
-              </button>
-              <button
-                onClick={onToggleMute}
-                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-slate-200 font-semibold rounded-lg hover:border-[#d4a353] text-sm flex items-center justify-center gap-2"
-              >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
-                {muted
-                  ? language === 'ur'
-                    ? 'Awaz On Karein'
-                    : 'Unmute Audio'
-                  : language === 'ur'
-                    ? 'Awaz Band Karein'
-                    : 'Mute Audio'}
-              </button>
-              <button
-                onClick={onOpenSettings}
-                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-slate-200 font-semibold rounded-lg hover:border-[#d4a353] text-sm flex items-center justify-center gap-2"
-              >
-                <Settings className="w-4 h-4 text-[#d4a353]" />
-                {language === 'ur' ? 'Options / Settings' : 'Options & Controls'}
-              </button>
-              <button
-                onClick={onReturnToMenu}
-                className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-amber-200 font-semibold rounded-lg hover:border-amber-400 text-sm"
-              >
-                {language === 'ur' ? 'Main Menu par Jayein' : 'Return to Main Menu'}
-              </button>
-              <button
-                onClick={onQuitGame}
-                className="w-full py-2.5 px-4 bg-rose-950/75 border border-rose-500/45 text-rose-200 font-semibold rounded-lg hover:bg-rose-900 text-sm flex items-center justify-center gap-2"
-              >
-                <Power className="w-4 h-4" />
-                {language === 'ur' ? 'Game Band Karein (Quit)' : 'Quit Game'}
-              </button>
             </div>
           </div>
         </div>

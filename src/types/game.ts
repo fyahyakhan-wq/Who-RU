@@ -20,7 +20,58 @@ export type Team = 'crewmate' | 'imposter';
 
 export type MapId = 'sovereign' | 'submersible' | 'galleon' | 'island';
 
-export type GameMode = 'classic' | 'hide_and_seek' | 'infection' | 'ranked';
+export type GameMode =
+  | 'classic'
+  | 'hide_and_seek'
+  | 'infection'
+  | 'ranked'
+  | 'duel'
+  | 'chaos'
+  | 'speedrun'
+  | 'battle_royale'
+  | 'tag';
+
+export type BotPersonality = 'balanced' | 'aggressive' | 'cautious' | 'liar' | 'detective' | 'silent';
+
+export type EjectionAnim = 'plank' | 'cannon' | 'shark';
+
+export type LobbyRegion = 'AUTO' | 'ASIA' | 'EU' | 'ME' | 'US';
+
+export type PlayerPresence = 'online' | 'away' | 'dnd' | 'invisible';
+
+export type CommendationId = 'team_player' | 'genius_mind' | 'funny_jester';
+
+export interface CustomMatchRules {
+  moveSpeed: number; // 0.75..2.0
+  killCooldown: number; // 5..45
+  taskCount: number; // 2..7
+  discussTime: number; // 0..20
+  votingTime: number; // 15..60
+  visualTasks: boolean;
+  confirmEjects: boolean;
+  taskBarUpdates: 'always' | 'meetings' | 'never';
+  killDistance: 'short' | 'medium' | 'long';
+  emergencyMeetings: number; // 1..5
+  emergencyCooldown: number; // 10..40
+  ejectionAnim: EjectionAnim;
+  roomPassword: string;
+  region: LobbyRegion;
+  roomTags: string[];
+  friendsOnly: boolean;
+  noCooldownPractice: boolean;
+  roleOdds: {
+    sheriff: number;
+    jester: number;
+    detective: number;
+  };
+}
+
+export interface MatchHeatPoint {
+  roomId: string;
+  roomNameEn: string;
+  kind: 'kill' | 'report' | 'sabotage';
+  timeSec: number;
+}
 
 export type WeatherMode = 'clear' | 'rain' | 'storm' | 'fog';
 
@@ -134,6 +185,16 @@ export interface GameSettings {
   touchOffsetY?: number;
   jukeboxTrack?: number;
   anonymousVotes?: boolean;
+  // v1.4.5 Accessibility, Controls & Social Privacy
+  colorblindMode?: boolean;
+  uiOpacity?: number; // 0.45..1.0
+  leftHanded?: boolean;
+  fpsCap?: 30 | 60 | 120;
+  safeChatOnly?: boolean;
+  hideFriendRequests?: boolean;
+  pushToTalk?: boolean;
+  playerStatus?: PlayerPresence;
+  playerBio?: string;
 }
 
 export type RoomId =
@@ -279,6 +340,8 @@ export interface MatchConfig {
   rolePreference?: 'random' | 'crewmate' | 'imposter';
   specificRolePreference?: 'random' | RoleId;
   roomCode?: string;
+  customRules?: CustomMatchRules;
+  seedCode?: string;
 }
 
 export interface PublicRoomSummary {
@@ -334,6 +397,8 @@ export interface MeetingState {
   resultMessageEn?: string;
   resultMessageUr?: string;
   anonymousVotes?: boolean;
+  confirmEjects?: boolean;
+  ejectionAnim?: EjectionAnim;
   mapPings?: MapPing[];
 }
 
@@ -356,9 +421,11 @@ export interface GameOverSummary {
   players: PlayerState[];
   xpReward?: MatchXpReward;
   highlights?: MatchHighlight[];
+  heatMap?: MatchHeatPoint[];
   mapId?: MapId;
   gameMode?: GameMode;
   jesterWinnerName?: string;
+  seedCode?: string;
 }
 
 export const PLAYER_PALETTE: Array<{ hex: string; name: string }> = [

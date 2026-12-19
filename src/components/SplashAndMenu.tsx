@@ -73,6 +73,8 @@ import {
   type ReconnectRoomInfo,
 } from '../engine/metaSystems';
 import type { MetaHubTab } from './MetaPanels';
+import type { ExpansionHubTab } from './ExpansionHubModal';
+import type { PlayerPresence } from '../types/game';
 import { MAP_LIST, getMapDefinition } from '../engine/shipLayout';
 import { CharacterPreview3D } from './CharacterPreview3D';
 import { MapPreviewMiniSvg, MapPreviewShowcase } from './MapPreviewCard';
@@ -152,6 +154,9 @@ interface SplashAndMenuProps {
   onReconnectRoom?: () => void;
   onDismissReconnect?: () => void;
   hasDailyReward?: boolean;
+  // v1.4.5 Expansion Hub props
+  onOpenExpansionHub?: (tab: ExpansionHubTab) => void;
+  friendBadgeCount?: number;
 }
 
 export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
@@ -220,6 +225,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   onReconnectRoom,
   onDismissReconnect,
   hasDailyReward,
+  onOpenExpansionHub,
+  friendBadgeCount = 0,
 }) => {
   const t = useT(settings.language);
   const updater = useUpdateChecker();
@@ -615,6 +622,39 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     {item.label}
                     {item.dot && (
                       <span className="w-2 h-2 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* v1.4.5 Expansion Hub Bar: Friends, Clan+, Rules, Campaign, Cases, Solo+ */}
+            {onOpenExpansionHub && (
+              <div className="flex flex-wrap justify-center gap-1.5 pt-0.5">
+                {(
+                  [
+                    { id: 'friends', label: 'Friends', badge: friendBadgeCount },
+                    { id: 'clan', label: 'Clan+' },
+                    { id: 'rules', label: 'Host Rules' },
+                    { id: 'campaign', label: 'Campaign' },
+                    { id: 'cases', label: 'Case Files' },
+                    { id: 'solo', label: 'Solo+ & Arcade' },
+                  ] as Array<{ id: ExpansionHubTab; label: string; badge?: number }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      onOpenExpansionHub(item.id);
+                    }}
+                    className="relative px-2.5 py-1.5 rounded-lg bg-sky-950/75 border border-sky-400/40 text-[11px] font-bold text-sky-100 hover:border-sky-300 hover:bg-sky-900/75"
+                  >
+                    {item.label}
+                    {Boolean(item.badge && item.badge > 0) && (
+                      <span className="px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold absolute -top-1.5 -right-1.5">
+                        {item.badge}
+                      </span>
                     )}
                   </button>
                 ))}
@@ -1417,6 +1457,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   <option value="hide_and_seek">Hide & Seek</option>
                   <option value="infection">Zombie Infection</option>
                   <option value="ranked">Ranked Mode</option>
+                  <option value="duel">1v1 Duel</option>
+                  <option value="chaos">Chaos Mode</option>
+                  <option value="speedrun">Task Speedrun</option>
+                  <option value="battle_royale">Battle Royale</option>
+                  <option value="tag">Tag Mode</option>
                 </select>
                 <select
                   value={spWeather}
@@ -2064,6 +2109,30 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     <option value="halloween">Halloween</option>
                   </select>
                 )}
+                {onOpenExpansionHub && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onOpenExpansionHub('friends');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-950/75 border border-sky-400/40 text-xs font-bold text-sky-200"
+                    >
+                      Friends
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onOpenExpansionHub('rules');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#121a2a] border border-emerald-500/40 text-xs font-bold text-emerald-200"
+                    >
+                      Rules
+                    </button>
+                  </>
+                )}
                 {onTriggerLobbyEmote && (
                   <button
                     type="button"
@@ -2556,6 +2625,122 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       value={settings.touchOffsetY ?? 0}
                       onChange={(e) => onUpdateSettings({ touchOffsetY: Number(e.target.value) })}
                       className="w-full accent-[#d4a353]"
+                    />
+                  </div>
+                </div>
+
+                {/* v1.4.5 Accessibility, Controls & Privacy */}
+                <div className="pt-2 border-t border-white/10 space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#d4a353]">
+                    v1.4.5 Accessibility, Controls & Privacy
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ colorblindMode: !settings.colorblindMode })}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                        settings.colorblindMode
+                          ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                          : 'bg-[#070b12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Colorblind Symbols: {settings.colorblindMode ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ leftHanded: !settings.leftHanded })}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                        settings.leftHanded
+                          ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                          : 'bg-[#070b12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Left-Handed HUD: {settings.leftHanded ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ pushToTalk: !settings.pushToTalk })}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                        settings.pushToTalk
+                          ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                          : 'bg-[#070b12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Push-to-Talk: {settings.pushToTalk ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ safeChatOnly: !settings.safeChatOnly })}
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                        settings.safeChatOnly
+                          ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                          : 'bg-[#070b12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Safe Chat Filter: {settings.safeChatOnly ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ hideFriendRequests: !settings.hideFriendRequests })
+                      }
+                      className={`py-2 px-2.5 rounded-lg border text-[11px] font-semibold ${
+                        settings.hideFriendRequests
+                          ? 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+                          : 'bg-[#070b12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      Hide Requests: {settings.hideFriendRequests ? 'ON' : 'OFF'}
+                    </button>
+                    <select
+                      value={settings.fpsCap ?? 60}
+                      onChange={(e) =>
+                        onUpdateSettings({ fpsCap: Number(e.target.value) as 30 | 60 | 120 })
+                      }
+                      className="py-2 px-2.5 rounded-lg bg-[#070b12] border border-white/15 text-[11px] text-white font-semibold"
+                    >
+                      <option value={30}>FPS Cap: 30 (Battery)</option>
+                      <option value={60}>FPS Cap: 60 (Smooth)</option>
+                      <option value={120}>FPS Cap: 120 (Pro)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="flex justify-between text-[11px] text-slate-300 mb-1">
+                      <span>HUD Button Opacity</span>
+                      <span className="text-[#d4a353]">
+                        {Math.round((settings.uiOpacity ?? 1) * 100)}%
+                      </span>
+                    </label>
+                    <input
+                      type="range"
+                      min={0.45}
+                      max={1}
+                      step={0.05}
+                      value={settings.uiOpacity ?? 1}
+                      onChange={(e) => onUpdateSettings({ uiOpacity: Number(e.target.value) })}
+                      className="w-full accent-[#d4a353]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <select
+                      value={settings.playerStatus || 'online'}
+                      onChange={(e) =>
+                        onUpdateSettings({ playerStatus: e.target.value as PlayerPresence })
+                      }
+                      className="py-2 px-2 rounded-lg bg-[#070b12] border border-white/15 text-[11px] text-white"
+                    >
+                      <option value="online">Online</option>
+                      <option value="in_game">In Game</option>
+                      <option value="afk">AFK</option>
+                      <option value="dnd">Do Not Disturb</option>
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={settings.playerBio || ''}
+                      onChange={(e) => onUpdateSettings({ playerBio: e.target.value })}
+                      placeholder="Profile bio..."
+                      className="col-span-2 py-2 px-2.5 rounded-lg bg-[#070b12] border border-white/15 text-[11px] text-white"
                     />
                   </div>
                 </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ChatMessage,
+  CustomMatchRules,
   DeadBody,
   EmoteId,
   FinisherId,
@@ -12,6 +13,7 @@ import type {
   LobbyTheme,
   MapId,
   MatchConfig,
+  MatchHeatPoint,
   MatchHighlight,
   MeetingState,
   OutfitId,
@@ -33,11 +35,14 @@ import { PLAYER_PALETTE, ROLES } from './types/game';
 import { getMapDefinition, getRoomAt } from './engine/shipLayout';
 import {
   assignRoles,
+  chooseSmartBotVote,
+  clearStaleBotEvidence,
   createInitialBotBrains,
-  generateBotMeetingChat,
+  generateBotMeetingStatement,
   recordKillWitnesses,
   stepBots,
   type BotBrainState,
+  type MeetingClue,
 } from './engine/botLogic';
 import {
   SKIN_COLOR_OPTIONS,
@@ -62,6 +67,22 @@ import {
   VitalsMonitorModal,
   type MetaHubTab,
 } from './components/MetaPanels';
+import { ExpansionHubModal, type ExpansionHubTab } from './components/ExpansionHubModal';
+import {
+  generateSeedCode,
+  isDoubleXpWeekend,
+  loadCustomBots,
+  loadCustomRules,
+  loadReplays,
+  loadSocialState,
+  saveCustomBots,
+  saveCustomRules,
+  saveReplay,
+  saveSocialState,
+  type CustomBotConfig,
+  type MatchReplayRecord,
+  type SocialExpansionState,
+} from './engine/socialAndModes';
 import {
   BATTLE_PASS_TIERS,
   JUKEBOX_TRACKS,
@@ -390,9 +411,32 @@ export default function App() {
   const activeGameModeRef = useRef<GameMode>('classic');
   const activeAnonymousVotesRef = useRef(false);
   const matchHighlightsRef = useRef<MatchHighlight[]>([]);
+  const meetingCluesRef = useRef<MeetingClue[]>([]);
+  const spokenBotsInMeetingRef = useRef<Set<string>>(new Set());
   const cursedArtifactClaimedRef = useRef(false);
   const [reconnectRoom, setReconnectRoom] = useState<ReconnectRoomInfo | null>(loadReconnectRoom);
   const pendingJoinCodeRef = useRef<string | null>(null);
+
+  // v1.4.5 Social, Friends, Clan+, Custom Rules, Campaign, Cases, Bots & Replays
+  const [social, setSocial] = useState<SocialExpansionState>(() =>
+    loadSocialState(settings.playerName || 'Captain'),
+  );
+  const [customRules, setCustomRules] = useState<CustomMatchRules>(loadCustomRules);
+  const customRulesRef = useRef<CustomMatchRules>(customRules);
+  useEffect(() => {
+    customRulesRef.current = customRules;
+  }, [customRules]);
+  const [customBots, setCustomBots] = useState<CustomBotConfig[]>(loadCustomBots);
+  const customBotsRef = useRef<CustomBotConfig[]>(customBots);
+  useEffect(() => {
+    customBotsRef.current = customBots;
+  }, [customBots]);
+  const [replays, setReplays] = useState<MatchReplayRecord[]>(loadReplays);
+  const [expansionTab, setExpansionTab] = useState<ExpansionHubTab | null>(null);
+  const matchHeatMapRef = useRef<MatchHeatPoint[]>([]);
+  const activeSeedCodeRef = useRef<string>(generateSeedCode());
+  const activeCampaignChapterRef = useRef<number | null>(null);
+  const lastMatchConfigRef = useRef<MatchConfig | null>(null);
 
   const pushHighlight = useCallback(
     (kind: MatchHighlight['kind'], textEn: string, textUr: string, color = '#d4a353') => {
@@ -411,7 +455,7 @@ export default function App() {
     [],
   );
 
-  // Check URL ?join=ROOMCODE on startup
+  // Check URL ?join=ROOMCODE or ?add=TAG on startup
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -419,6 +463,36 @@ export default function App() {
       if (joinCode && joinCode.length >= 4) {
         pendingJoinCodeRef.current = joinCode;
         setReconnectRoom({ code: joinCode, mode: 'online', savedAt: Date.now() });
+      }
+      const addTag = params.get('add')?.trim();
+      if (addTag && addTag.includes('#')) {
+        const cleanTag = addTag.toUpperCase();
+        setSocial((prev) => {
+          if (
+            prev.myTag === cleanTag ||
+            prev.friends.some((f) => f.tag === cleanTag) ||
+            prev.requests.some((r) => r.tag === cleanTag)
+          ) {
+            return prev;
+          }
+          const next: SocialExpansionState = {
+            ...prev,
+            requests: [
+              {
+                id: `req_${Date.now()}`,
+                name: cleanTag.split('#')[0] || 'Sailor',
+                tag: cleanTag,
+                direction: 'incoming',
+                createdAt: Date.now(),
+              },
+              ...prev.requests,
+            ],
+          };
+          saveSocialState(next);
+          return next;
+        });
+        setForensicToast(`Friend invite from ${cleanTag}! Check Friends Hub.`);
+        window.setTimeout(() => setForensicToast(null), 4000);
       }
     } catch {
       // ignore invalid URL
@@ -1028,7 +1102,7 @@ export default function App() {
         const spawn = mapDef.saloonSpawns[a.seatIndex % mapDef.saloonSpawns.length];
         // Give each player their own distinct randomized subset of tasks
         const allTaskIds = mapDef.tasks.map((tk) => tk.id);
-        const perPlayerCount = Math.min(allTaskIds.length, 4);
+        const perPlayerCount = Math.min(allTaskIds.length, Math.max(2, customRulesRef.current.taskCount || 4));
         const shuffledIds = [...allTaskIds].sort(() => Math.random() - 0.5);
         const assignedTaskIds = shuffledIds.slice(0, perPlayerCount);
         return {
@@ -1058,17 +1132,20 @@ export default function App() {
           pitch: 0,
           speed: 0,
           inVent: false,
-          killCooldown:
-            activeGameModeRef.current === 'hide_and_seek' && a.team === 'imposter'
+          killCooldown: customRulesRef.current.noCooldownPractice
+            ? 2
+            : activeGameModeRef.current === 'hide_and_seek' && a.team === 'imposter'
               ? 8
-              : a.isBot
-                ? a.role === 'assassin'
-                  ? 24
-                  : 32
-                : a.role === 'assassin'
-                  ? 12
-                  : 18,
-          abilityCooldown: 4,
+              : customRulesRef.current.killCooldown
+                ? Math.max(8, customRulesRef.current.killCooldown)
+                : a.isBot
+                  ? a.role === 'assassin'
+                    ? 24
+                    : 32
+                  : a.role === 'assassin'
+                    ? 12
+                    : 18,
+          abilityCooldown: customRulesRef.current.noCooldownPractice ? 1 : 4,
           tasksCompleted: 0,
           assignedTaskIds,
           seatIndex: a.seatIndex,
@@ -1084,6 +1161,7 @@ export default function App() {
       localKillsRef.current = 0;
       matchEndedRef.current = false;
       matchHighlightsRef.current = [];
+      matchHeatMapRef.current = [];
       cursedArtifactClaimedRef.current = false;
 
       const imposter = players.find((p) => p.team === 'imposter') || players[4];
@@ -1111,10 +1189,17 @@ export default function App() {
       setActiveWeather(config.weatherMode || 'clear');
       setActiveTimeOfDay(config.timeOfDay || 'day');
       activeAnonymousVotesRef.current = Boolean(config.anonymousVotes);
-      const total = Math.max(6, Math.min(10, config.totalPlayers));
+      lastMatchConfigRef.current = config;
+      activeSeedCodeRef.current = config.seedCode || generateSeedCode();
+      const total = Math.max(gMode === 'duel' ? 2 : 6, Math.min(10, gMode === 'duel' ? 2 : config.totalPlayers));
       const ids = ['local_0'];
       for (let i = 1; i < total; i++) ids.push(`bot_${i}`);
-      const effImpCount = gMode === 'hide_and_seek' || gMode === 'infection' ? 1 : config.imposterCount;
+      const effImpCount =
+        gMode === 'hide_and_seek' || gMode === 'infection' || gMode === 'duel' || gMode === 'tag'
+          ? 1
+          : gMode === 'chaos'
+            ? Math.min(3, config.imposterCount + 1)
+            : config.imposterCount;
       const roleMap = assignRoles(
         ids,
         effImpCount,
@@ -1133,17 +1218,22 @@ export default function App() {
 
       const assignments = ids.map((id, idx) => {
         const isLocal = id === 'local_0';
+        const customBot = !isLocal ? customBotsRef.current[(idx - 1) % Math.max(1, customBotsRef.current.length)] : undefined;
         const pal = isLocal
           ? {
               hex: profile.skinColor,
               name: localSkinInfo?.nameEn || 'Custom',
             }
-          : botPalette[(idx - 1) % botPalette.length] || PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+          : customBot?.color
+            ? { hex: customBot.color, name: customBot.name }
+            : botPalette[(idx - 1) % botPalette.length] || PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
         if (!isLocal) usedColors.add(pal.hex.toLowerCase());
         const r = roleMap[id];
         return {
           id,
-          name: isLocal ? settings.playerName || 'Captain' : BOT_NAMES[idx % BOT_NAMES.length],
+          name: isLocal
+            ? settings.playerName || 'Captain'
+            : customBot?.name || BOT_NAMES[idx % BOT_NAMES.length],
           color: pal.hex,
           colorName: pal.name,
           hatId: isLocal ? profile.hatId : BOT_HATS[idx % BOT_HATS.length],
@@ -1489,7 +1579,13 @@ export default function App() {
         cursedArtifactBonus: cursedArtifactClaimedRef.current,
         isRanked: activeGameModeRef.current === 'ranked',
       });
-      setProfile(updatedProfile);
+      const doubleXp = isDoubleXpWeekend();
+      const bonusXp = doubleXp ? reward.totalEarned : 0;
+      const finalProfile: PlayerProfile = doubleXp
+        ? { ...updatedProfile, xp: updatedProfile.xp + bonusXp }
+        : updatedProfile;
+      setProfile(finalProfile);
+      savePlayerProfile(finalProfile);
       setMeta((prev) =>
         advanceQuestsAfterMatch(prev, {
           won,
@@ -1498,18 +1594,89 @@ export default function App() {
         }),
       );
       pushHighlight('win', summary.reasonEn, summary.reasonUr, '#34d399');
+
+      // v1.4.5 Save replay, recent players & campaign chapter progress
+      const replayRecord: MatchReplayRecord = {
+        id: `rep_${Date.now()}`,
+        createdAt: Date.now(),
+        mapId: activeMapIdRef.current,
+        gameMode: activeGameModeRef.current,
+        winner: summary.winner,
+        seedCode: activeSeedCodeRef.current,
+        heatMap: [...matchHeatMapRef.current],
+        playersCount: summary.players.length,
+        highlightsCount: matchHighlightsRef.current.length,
+      };
+      setReplays(saveReplay(replayRecord));
+
+      const clearedChapter = activeCampaignChapterRef.current;
+      activeCampaignChapterRef.current = null;
+      setSocial((prev) => {
+        const recentToAdd = summary.players
+          .filter((p) => !p.isLocal)
+          .slice(0, 6)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            tag: `${p.name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'CREW'}#${1000 + Math.abs(p.name.length * 137) % 8999}`,
+            color: p.color,
+            playedAt: Date.now(),
+          }));
+        const nextRecent = [
+          ...recentToAdd,
+          ...prev.recentPlayers.filter((rp) => !recentToAdd.some((a) => a.name === rp.name)),
+        ].slice(0, 24);
+        const nextCleared =
+          won && clearedChapter && !prev.campaignCleared.includes(clearedChapter)
+            ? [...prev.campaignCleared, clearedChapter]
+            : prev.campaignCleared;
+        const nextFeed = [
+          {
+            id: `act_${Date.now()}`,
+            textEn: won
+              ? `Won a ${activeGameModeRef.current} match on ${getMapDefinition(activeMapIdRef.current).nameEn}!`
+              : `Played a ${activeGameModeRef.current} match on ${getMapDefinition(activeMapIdRef.current).nameEn}.`,
+            textUr: won
+              ? `${getMapDefinition(activeMapIdRef.current).nameUr} par match jeet liya!`
+              : `${getMapDefinition(activeMapIdRef.current).nameUr} par match khela.`,
+            createdAt: Date.now(),
+          },
+          ...prev.activityFeed,
+        ].slice(0, 30);
+        const next: SocialExpansionState = {
+          ...prev,
+          recentPlayers: nextRecent,
+          campaignCleared: nextCleared,
+          activityFeed: nextFeed,
+        };
+        saveSocialState(next);
+        return next;
+      });
+
       if (auth.currentUser) {
         void saveCloudProfileUpdate({
           uid: auth.currentUser.uid,
           displayName: settingsRef.current.playerName,
           photoUrl: auth.currentUser.photoURL,
-          profile: updatedProfile,
+          profile: finalProfile,
         }).catch(() => {});
       }
       setGameOver({
         ...summary,
-        xpReward: reward,
+        xpReward: doubleXp
+          ? {
+              ...reward,
+              totalEarned: reward.totalEarned + bonusXp,
+              newXp: finalProfile.xp,
+              breakdown: [
+                ...reward.breakdown,
+                { labelEn: 'Weekend 2x XP', labelUr: 'Weekend 2x XP', amount: bonusXp },
+              ],
+            }
+          : reward,
         highlights: [...matchHighlightsRef.current],
+        heatMap: [...matchHeatMapRef.current],
+        seedCode: activeSeedCodeRef.current,
         mapId: activeMapIdRef.current,
         gameMode: activeGameModeRef.current,
       });
@@ -1524,11 +1691,34 @@ export default function App() {
     const aliveImp = players.filter((p) => p.alive && p.team === 'imposter').length;
     const mapNameEn = getMapDefinition(activeMapIdRef.current).nameEn;
 
+    // Check task-completion victory (both total ship tasks & all crewmates' assigned tasks!)
+    const allTasks = tasksRef.current;
+    const requiredTasks = allTasks.filter((tk) => !tk.isCursedArtifact);
+    const completedIds = new Set(allTasks.filter((tk) => tk.completed).map((tk) => tk.id));
+    const allRequiredDone = requiredTasks.length > 0 && requiredTasks.every((tk) => tk.completed);
+    const crewPlayers = players.filter((p) => p.team === 'crewmate' && p.role !== 'jester');
+    const allCrewAssignedDone =
+      crewPlayers.length > 0 &&
+      requiredTasks.length > 0 &&
+      crewPlayers.every((p) => {
+        const assigned = (p.assignedTaskIds || []).filter((id) =>
+          requiredTasks.some((rt) => rt.id === id),
+        );
+        return assigned.length > 0 && assigned.every((id) => completedIds.has(id));
+      });
+
     if (aliveImp === 0) {
       finalizeGameOver({
         winner: 'crewmate',
         reasonEn: 'All Imposters were voted out and eliminated!',
         reasonUr: 'Sare Imposters vote se pakre gaye aur jahaz se bahar kar diye gaye!',
+        players: [...players],
+      });
+    } else if (allRequiredDone || allCrewAssignedDone) {
+      finalizeGameOver({
+        winner: 'crewmate',
+        reasonEn: `All ship tasks completed! Crewmates saved the ${mapNameEn}!`,
+        reasonUr: 'Sare ship tasks mukammal ho gaye! Crewmates ne jahaz bacha liya!',
         players: [...players],
       });
     } else if (aliveImp >= aliveCrew) {
@@ -1581,6 +1771,12 @@ export default function App() {
           `${target.name} ${room?.nameUr || 'Deck'} mein maara gaya`,
           '#f43f5e',
         );
+        matchHeatMapRef.current.push({
+          roomId: room?.id || 'saloon',
+          roomNameEn: room?.nameEn || 'Deck',
+          kind: 'kill',
+          timeSec: Math.round(matchElapsedRef.current),
+        });
       }
 
       if (killerId === localPlayerId) {
@@ -1675,17 +1871,29 @@ export default function App() {
       setDisguiseMenuOpen(false);
       setShieldMenuOpen(false);
 
+      meetingCluesRef.current = [];
+      spokenBotsInMeetingRef.current = new Set();
+      clearStaleBotEvidence(playersRef.current, botBrainsRef.current);
+
       setMeeting({
         callerId,
         callerName: caller.name,
         reason,
         victimName,
         victimColor,
-        timeRemaining: 35,
+        timeRemaining: Math.max(4, customRulesRef.current.discussTime || 8),
         votes: {},
-        phase: 'voting',
+        phase: 'discuss',
         anonymousVotes: activeAnonymousVotesRef.current,
+        confirmEjects: customRulesRef.current.confirmEjects,
+        ejectionAnim: customRulesRef.current.ejectionAnim,
         mapPings: [],
+      });
+      matchHeatMapRef.current.push({
+        roomId: getRoomAt(caller.x, caller.z, activeMapIdRef.current)?.id || 'saloon',
+        roomNameEn: getRoomAt(caller.x, caller.z, activeMapIdRef.current)?.nameEn || 'Saloon',
+        kind: 'report',
+        timeSec: Math.round(matchElapsedRef.current),
       });
       pushHighlight(
         'report',
@@ -1808,8 +2016,15 @@ export default function App() {
         applyKill(killerId, targetId, false);
       } else if (type === 'game:task') {
         const taskId = String(msg.taskId);
+        const actorId = typeof msg.actorId === 'string' ? msg.actorId : undefined;
         const t = tasksRef.current.find((tk) => tk.id === taskId);
-        if (t) t.completed = true;
+        if (t && !t.completed) {
+          t.completed = true;
+          if (actorId) {
+            const actor = playersRef.current.find((p) => p.id === actorId);
+            if (actor) actor.tasksCompleted += 1;
+          }
+        }
         setHudTick((v) => v + 1);
         checkVictory();
       } else if (type === 'game:sabotage') {
@@ -1851,64 +2066,83 @@ export default function App() {
     };
   }, [bootMatchFromAssignments, applyKill, checkVictory, applyFixSabotage, applySabotage, startMeeting]);
 
-  // Meeting Countdown, Bot Chat & Bot Voting
+  // Meeting Countdown (Discuss -> Smart Consensus Voting -> Detailed Results -> Ejection)
   useEffect(() => {
     if (phase !== 'meeting' || !meeting) return;
+
+    const pickNextBotSpeaker = (bots: PlayerState[]) => {
+      const unspoken = bots.filter((b) => !spokenBotsInMeetingRef.current.has(b.id));
+      if (unspoken.length === 0) return undefined;
+      return (
+        unspoken.find((b) => botBrainsRef.current.get(b.id)?.witnessedKillerId) ||
+        unspoken.find((b) => b.role === 'detective' && botBrainsRef.current.get(b.id)?.detectiveSuspectId) ||
+        unspoken.find((b) => b.id === meeting.callerId) ||
+        unspoken[Math.floor(Math.random() * unspoken.length)]
+      );
+    };
+
+    const emitBotStatement = (speaker: PlayerState, prev: MeetingState) => {
+      spokenBotsInMeetingRef.current.add(speaker.id);
+      const { text, clue } = generateBotMeetingStatement(
+        speaker,
+        playersRef.current,
+        bodiesRef.current,
+        settings.language,
+        activeMapIdRef.current,
+        botBrainsRef.current.get(speaker.id),
+        prev.callerId,
+        prev.reason,
+      );
+      meetingCluesRef.current.push(clue);
+      setMeetingChat((c) => [
+        ...c.slice(-40),
+        {
+          id: `botchat_${Date.now()}_${Math.random()}`,
+          senderId: speaker.id,
+          senderName: speaker.name,
+          senderColor: speaker.color,
+          text,
+          timestamp: Date.now(),
+        },
+      ]);
+    };
 
     const timer = window.setInterval(() => {
       setMeeting((prev) => {
         if (!prev) return null;
         const nextTime = prev.timeRemaining - 1;
+        const bots = playersRef.current.filter((p) => p.isBot && p.alive);
 
+        // PHASE 1: Short readable Discussion Phase (bots give real clues first!)
+        if (prev.phase === 'discuss') {
+          if (nextTime === 7 || nextTime === 5 || nextTime === 3) {
+            const speaker = pickNextBotSpeaker(bots);
+            if (speaker) emitBotStatement(speaker, prev);
+          }
+          if (nextTime <= 0) {
+            return { ...prev, phase: 'voting', timeRemaining: Math.max(15, customRulesRef.current.votingTime || 30) };
+          }
+          return { ...prev, timeRemaining: nextTime };
+        }
+
+        // PHASE 2: Voting Phase (bots vote using real clue consensus — no random ejecting!)
         if (prev.phase === 'voting') {
-          // Trigger AI bot chat & votes naturally during voting
-          const bots = playersRef.current.filter((p) => p.isBot && p.alive);
-          if (nextTime === 32 || nextTime === 26 || nextTime === 20) {
-            const witnessBot = bots.find((b) => botBrainsRef.current.get(b.id)?.witnessedKillerId);
-            const speaker = witnessBot || bots[Math.floor(Math.random() * bots.length)];
-            if (speaker) {
-              const text = generateBotMeetingChat(
-                speaker,
-                playersRef.current,
-                bodiesRef.current,
-                settings.language,
-                activeMapIdRef.current,
-                botBrainsRef.current.get(speaker.id),
-              );
-              setMeetingChat((c) => [
-                ...c.slice(-40),
-                {
-                  id: `botchat_${Date.now()}_${Math.random()}`,
-                  senderId: speaker.id,
-                  senderName: speaker.name,
-                  senderColor: speaker.color,
-                  text,
-                  timestamp: Date.now(),
-                },
-              ]);
-            }
+          if (nextTime === 27) {
+            const speaker = pickNextBotSpeaker(bots);
+            if (speaker) emitBotStatement(speaker, prev);
           }
 
-          // Bots cast votes gradually (eyewitnesses vote directly for the killer!)
           const updatedVotes = { ...prev.votes };
           bots.forEach((b) => {
-            if (!updatedVotes[b.id] && ((nextTime < 22 && Math.random() < 0.35) || nextTime <= 3)) {
-              const brain = botBrainsRef.current.get(b.id);
-              const killerTarget =
-                b.team === 'crewmate' && brain?.witnessedKillerId
-                  ? playersRef.current.find((p) => p.id === brain.witnessedKillerId && p.alive)
-                  : undefined;
-              if (killerTarget) {
-                updatedVotes[b.id] = killerTarget.id;
-              } else {
-                const aliveCandidates = playersRef.current.filter((p) => p.alive && p.id !== b.id);
-                if (Math.random() < 0.28 || aliveCandidates.length === 0) {
-                  updatedVotes[b.id] = 'skip';
-                } else {
-                  const pick = aliveCandidates[Math.floor(Math.random() * aliveCandidates.length)];
-                  updatedVotes[b.id] = pick.id;
-                }
-              }
+            if (!updatedVotes[b.id] && ((nextTime <= 25 && Math.random() < 0.3) || nextTime <= 3)) {
+              updatedVotes[b.id] = chooseSmartBotVote(
+                b,
+                playersRef.current,
+                botBrainsRef.current.get(b.id),
+                meetingCluesRef.current,
+                botDifficultyRef.current,
+                prev.reason,
+              );
             }
           });
 
@@ -1944,7 +2178,7 @@ export default function App() {
             let ejectedColor: string | undefined;
             let ejectedWasImposter: boolean | undefined;
             let ejectedWasJester: boolean | undefined;
-            let msgEn = 'No one was thrown overboard (Tie / Skipped).';
+            let msgEn = 'No one was tossed overboard (Tie / Skipped).';
             let msgUr = 'Kisi ko jahaz se nahi phenka gaya (Vote barabar ya skip).';
 
             if (topId && !tie && topScore > skipVotes) {
@@ -1959,7 +2193,7 @@ export default function App() {
                   msgEn = `${victim.name} was THE JESTER — Jester wins solo!`;
                   msgUr = `${victim.name} JESTER thay — Jester akelay jeet gaye!`;
                 } else {
-                  msgEn = `${victim.name} was tossed into the sea — they ${
+                  msgEn = `${victim.name} was tossed overboard — they ${
                     ejectedWasImposter ? 'WERE an Imposter!' : 'were NOT an Imposter.'
                   }`;
                   msgUr = `${victim.name} ko samandar mein phenk diya gaya — woh ${
@@ -1974,7 +2208,7 @@ export default function App() {
               ...prev,
               votes: updatedVotes,
               phase: 'results',
-              timeRemaining: 5,
+              timeRemaining: 7,
               ejectedName,
               ejectedColor,
               ejectedWasImposter,
@@ -1987,11 +2221,12 @@ export default function App() {
           return { ...prev, timeRemaining: nextTime, votes: updatedVotes };
         }
 
+        // PHASE 3: Results (3.5s vote breakdown -> 3.5s ejection overlay -> check win)
         if (prev.phase === 'results' && nextTime <= 0) {
-          // End meeting -> Jester solo win, normal victory, or resume playing
           window.setTimeout(() => {
             const jesterWon = prev.ejectedWasJester;
             const jesterWinnerName = prev.ejectedName;
+            clearStaleBotEvidence(playersRef.current, botBrainsRef.current);
             setMeeting(null);
             if (jesterWon) {
               finalizeGameOver({
@@ -2003,11 +2238,8 @@ export default function App() {
               });
               return;
             }
-            const aliveCrew = playersRef.current.filter((p) => p.alive && p.team === 'crewmate').length;
-            const aliveImp = playersRef.current.filter((p) => p.alive && p.team === 'imposter').length;
-            if (aliveImp === 0 || aliveImp >= aliveCrew) {
-              checkVictory();
-            } else {
+            checkVictory();
+            if (!matchEndedRef.current) {
               setPhase('playing');
             }
           }, 0);
@@ -2019,7 +2251,7 @@ export default function App() {
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [phase, Boolean(meeting), settings.language, checkVictory]);
+  }, [phase, Boolean(meeting), settings.language, checkVictory, finalizeGameOver, pushHighlight]);
 
   // Per-frame Gameplay Step (Cooldowns, Bots, Sabotage Crisis, Multiplayer Sync)
   const lastSyncRef = useRef(0);
@@ -2080,7 +2312,7 @@ export default function App() {
         );
       }
 
-      // AI Bots Step (Host or Singleplayer runs bot brain)
+      // AI Bots Step (Host or Singleplayer runs bot brain with real BFS & sabotage repair)
       const isHostOrSp = !isMultiplayerRef.current || lobbyHostId === wsClientIdRef.current;
       const botEvents = stepBots(
         dt,
@@ -2091,6 +2323,17 @@ export default function App() {
         botDifficultyRef.current,
         isHostOrSp,
         activeMapIdRef.current,
+        sabotageRef.current,
+        {
+          moveSpeed: customRulesRef.current.moveSpeed,
+          killCooldown: customRulesRef.current.killCooldown,
+          killDistance:
+            customRulesRef.current.killDistance === 'short'
+              ? 1.9
+              : customRulesRef.current.killDistance === 'long'
+                ? 3.1
+                : 2.35,
+        },
       );
 
       for (const ev of botEvents) {
@@ -2098,13 +2341,22 @@ export default function App() {
           applyKill(ev.actorId, ev.targetId, true);
         } else if (ev.type === 'report' && ev.bodyId) {
           startMeeting(ev.actorId, 'body', ev.bodyId, true);
+        } else if (ev.type === 'sabotage' && ev.sabotageType) {
+          applySabotage(ev.sabotageType, true);
+        } else if (ev.type === 'fix_sabotage' && ev.fixId) {
+          applyFixSabotage(ev.fixId, true);
         } else if (ev.type === 'task') {
-          const pending = tasksRef.current.find((tk) => !tk.completed);
+          const pending =
+            (ev.taskId ? tasksRef.current.find((tk) => tk.id === ev.taskId && !tk.completed) : undefined) ||
+            tasksRef.current.find((tk) => !tk.completed && !tk.isCursedArtifact);
           if (pending) {
             pending.completed = true;
+            const actor = playersRef.current.find((p) => p.id === ev.actorId);
+            if (actor) actor.tasksCompleted += 1;
             if (isMultiplayerRef.current) {
-              safeSendWs({ type: 'game:task', taskId: pending.id });
+              safeSendWs({ type: 'game:task', taskId: pending.id, actorId: ev.actorId });
             }
+            setHudTick((v) => v + 1);
             checkVictory();
           }
         }
@@ -2115,14 +2367,35 @@ export default function App() {
         setHudTick((v) => v + 1);
       }
     },
-    [localPlayerId, lobbyHostId, paused, applyKill, startMeeting, checkVictory, finalizeGameOver, safeSendWs],
+    [
+      localPlayerId,
+      lobbyHostId,
+      paused,
+      applyKill,
+      startMeeting,
+      applySabotage,
+      applyFixSabotage,
+      checkVictory,
+      finalizeGameOver,
+      safeSendWs,
+    ],
   );
 
   // Keyboard & HUD Action Handler
   const handleActionKey = useCallback(
     (key: 'E' | 'F' | 'R' | 'Q' | 'V' | 'Tab') => {
       const local = playersRef.current.find((p) => p.id === localPlayerId);
-      if (!local || !local.alive) return;
+      if (!local) return;
+
+      // Ghosts can still complete crewmate tasks!
+      if (!local.alive) {
+        if (key === 'E' && nearPrompt?.kind === 'task' && local.team === 'crewmate') {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          const t = tasksRef.current.find((tk) => tk.id === nearPrompt.targetId);
+          if (t && !t.completed) setActiveTask(t);
+        }
+        return;
+      }
 
       if (key === 'E' && nearPrompt) {
         if (document.pointerLockElement) document.exitPointerLock?.();
@@ -2195,10 +2468,15 @@ export default function App() {
             sab.timer = 0;
             soundEngine.playTaskComplete();
           } else {
-            const nextTask = tasksRef.current.find((tk) => !tk.completed);
+            const nextTask = tasksRef.current.find((tk) => !tk.completed && !tk.isCursedArtifact);
             if (nextTask) {
               nextTask.completed = true;
+              local.tasksCompleted += 1;
+              if (isMultiplayerRef.current) {
+                safeSendWs({ type: 'game:task', taskId: nextTask.id, actorId: local.id });
+              }
               soundEngine.playTaskComplete();
+              setHudTick((v) => v + 1);
               checkVictory();
             }
           }
@@ -2424,6 +2702,8 @@ export default function App() {
             setReconnectRoom(null);
           }}
           hasDailyReward={canClaimDailyReward(meta)}
+          onOpenExpansionHub={setExpansionTab}
+          friendBadgeCount={social.requests.filter((r) => r.direction === 'incoming').length}
         />
       )}
 
@@ -2522,6 +2802,60 @@ export default function App() {
         onTriggerEmote={handleTriggerEmote}
         touchScale={settings.touchScale}
         touchOffsetY={settings.touchOffsetY}
+        uiOpacity={settings.uiOpacity}
+        leftHanded={settings.leftHanded}
+        colorblindMode={settings.colorblindMode}
+        taskBarUpdates={customRules.taskBarUpdates}
+        onQuickRestart={
+          lastMatchConfigRef.current
+            ? () => handleStartSingleplayer(lastMatchConfigRef.current!)
+            : undefined
+        }
+        onAddAllCrewmates={() => {
+          if (!gameOver) return;
+          setSocial((prev) => {
+            const added = gameOver.players
+              .filter((p) => !p.isLocal && !prev.friends.some((f) => f.name === p.name))
+              .map((p) => ({
+                id: `fr_${p.id}_${Date.now()}`,
+                name: p.name,
+                tag: `${p.name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'CREW'}#${1000 + (p.name.length * 91) % 8999}`,
+                status: 'online' as const,
+                mutualCount: 1,
+                friendshipLevel: 1,
+                gamesTogether: 1,
+                winsAgainst: 0,
+              }));
+            const next: SocialExpansionState = { ...prev, friends: [...added, ...prev.friends] };
+            saveSocialState(next);
+            return next;
+          });
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Sab crewmates ko Friend list mein add kar diya!'
+              : 'Added crewmates to your Friends list!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3000);
+        }}
+        onCommendPlayer={(playerName) => {
+          setSocial((prev) => {
+            const next: SocialExpansionState = {
+              ...prev,
+              commendations: {
+                ...prev.commendations,
+                team_player: (prev.commendations.team_player || 0) + 1,
+              },
+            };
+            saveSocialState(next);
+            return next;
+          });
+          setForensicToast(
+            settings.language === 'ur'
+              ? `${playerName} ko Commend kar diya!`
+              : `Commended ${playerName}!`,
+          );
+          window.setTimeout(() => setForensicToast(null), 2500);
+        }}
       />
 
       {/* Interactive Task Mini-Game Modal */}
@@ -2547,7 +2881,7 @@ export default function App() {
             }
             if (localPlayer) localPlayer.tasksCompleted += 1;
             if (isMultiplayerRef.current) {
-              safeSendWs({ type: 'game:task', taskId });
+              safeSendWs({ type: 'game:task', taskId, actorId: localPlayerId });
             }
             setActiveTask(null);
             setHudTick((v) => v + 1);
@@ -2567,11 +2901,20 @@ export default function App() {
           language={settings.language}
           onCastVote={(targetId) => {
             setMeeting((prev) =>
-              prev ? { ...prev, votes: { ...prev.votes, [localPlayerId]: targetId } } : prev,
+              prev && prev.phase === 'voting'
+                ? { ...prev, votes: { ...prev.votes, [localPlayerId]: targetId } }
+                : prev,
             );
             if (isMultiplayerRef.current) {
               safeSendWs({ type: 'game:vote', voterId: localPlayerId, targetId });
             }
+          }}
+          onSkipDiscuss={() => {
+            setMeeting((prev) =>
+              prev && prev.phase === 'discuss'
+                ? { ...prev, phase: 'voting', timeRemaining: 30 }
+                : prev,
+            );
           }}
           onSendChat={(text, imposterOnly) => {
             if (!localPlayer) return;
@@ -2658,6 +3001,116 @@ export default function App() {
         <VitalsMonitorModal
           players={playersRef.current}
           onClose={() => setVitalsOpen(false)}
+        />
+      )}
+
+      {/* v1.4.5 Expansion Hub (Friends, Clan+, Host Rules, Campaign, Case Files, Solo+ Arcade) */}
+      {expansionTab && (
+        <ExpansionHubModal
+          tab={expansionTab}
+          onChangeTab={setExpansionTab}
+          onClose={() => setExpansionTab(null)}
+          language={settings.language}
+          profile={profile}
+          social={social}
+          onUpdateSocial={(updater) => {
+            setSocial((prev) => {
+              const next = updater(prev);
+              saveSocialState(next);
+              return next;
+            });
+          }}
+          onAwardCoins={(coins, xp, label) => {
+            const nextProfile: PlayerProfile = {
+              ...profileRef.current,
+              coins: profileRef.current.coins + coins,
+              xp: profileRef.current.xp + xp,
+            };
+            setProfile(nextProfile);
+            savePlayerProfile(nextProfile);
+            setForensicToast(`${label} (+${coins} Coins${xp ? `, +${xp} XP` : ''})`);
+            window.setTimeout(() => setForensicToast(null), 3200);
+          }}
+          rules={customRules}
+          onUpdateRules={(next) => {
+            setCustomRules(next);
+            saveCustomRules(next);
+          }}
+          customBots={customBots}
+          onUpdateCustomBots={(next) => {
+            setCustomBots(next);
+            saveCustomBots(next);
+          }}
+          replays={replays}
+          onLaunchCampaign={(chapterId, mapId, mode) => {
+            activeCampaignChapterRef.current = chapterId;
+            setExpansionTab(null);
+            handleStartSingleplayer({
+              mode: 'singleplayer',
+              gameMode: mode,
+              mapId,
+              weatherMode: chapterId % 3 === 0 ? 'storm' : 'clear',
+              timeOfDay: chapterId % 2 === 0 ? 'night' : 'day',
+              totalPlayers: 8,
+              imposterCount: mode === 'duel' ? 1 : 2,
+              botDifficulty: chapterId > 6 ? 'ruthless' : chapterId > 3 ? 'smart' : 'casual',
+              rolePreference: 'crewmate',
+              customRules,
+            });
+          }}
+          onLaunchMode={(mode, seedCode) => {
+            activeCampaignChapterRef.current = null;
+            setExpansionTab(null);
+            handleStartSingleplayer({
+              mode: 'singleplayer',
+              gameMode: mode,
+              mapId: selectedMapId,
+              weatherMode: activeWeather,
+              timeOfDay: activeTimeOfDay,
+              totalPlayers: mode === 'duel' ? 2 : 8,
+              imposterCount: mode === 'chaos' ? 3 : 1,
+              botDifficulty: 'smart',
+              rolePreference: 'random',
+              seedCode,
+              customRules,
+            });
+          }}
+          onImportJson={(raw) => {
+            try {
+              const parsed = JSON.parse(raw) as {
+                profile?: Partial<PlayerProfile>;
+                social?: Partial<SocialExpansionState>;
+                rules?: Partial<CustomMatchRules>;
+              };
+              if (parsed.profile) {
+                const nextProfile = { ...profileRef.current, ...parsed.profile };
+                setProfile(nextProfile);
+                savePlayerProfile(nextProfile);
+              }
+              if (parsed.social) {
+                const nextSocial = { ...social, ...parsed.social };
+                setSocial(nextSocial);
+                saveSocialState(nextSocial);
+              }
+              if (parsed.rules) {
+                const nextRules = { ...customRules, ...parsed.rules };
+                setCustomRules(nextRules);
+                saveCustomRules(nextRules);
+              }
+              return true;
+            } catch {
+              return false;
+            }
+          }}
+          activeRoomCode={lobbyCode}
+          onInviteFriendToRoom={(friendName) => {
+            setForensicToast(`Invite sent to ${friendName}! Room: ${lobbyCode || 'Offline'}`);
+            window.setTimeout(() => setForensicToast(null), 3000);
+          }}
+          onToast={(msg) => {
+            setForensicToast(msg);
+            window.setTimeout(() => setForensicToast(null), 3000);
+          }}
         />
       )}
 
