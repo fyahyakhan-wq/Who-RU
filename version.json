@@ -1,0 +1,8 @@
+{
+  "version": "5.1.2",
+  "build": 512,
+  "releasedAt": "2026-12-19",
+  "notesEn": "v5.1.2 3D World & Wall Glitch Fix: Restored ALL missing room walls on Corsair Island Port (Signal Tower, Island Herbalist, Smuggler Dock, Beach Grill, Cliff Lighthouse front/back window walls, Palm Boardwalk & Jungle Shortcut) and Forecastle rear doorway walls on Black Kraken. Added outer perimeter railings/bulkheads on ALL 4 maps including closed stern wings, Cliff Lighthouse observation glass, grounded palm trees, and zero rocking on the island. Sealed wall corners, fixed the ceiling crack with brass fascia trim, aligned saloon wall paintings per map, anchored indoor ceiling lamps with brass rods, replaced floating sky lamps with grounded deck lamp posts, and fixed the dark sky dome band & daytime stars.",
+  "notesUr": "v5.1.2 3D Deewar & Glitch Fix: Corsair Island Port ki sari ghayab deewarein (Signal Tower, Herbalist, Smuggler Dock, Beach Grill, Lighthouse ki front/back window walls, Palm Boardwalk aur Jungle Shortcut) aur Black Kraken ki Forecastle doorway deewarein wapas laga di gayi hain. Charon maps par outer railings/stern railings band kiye gaye hain, island par khajoor ke darakht aur Lighthouse glass lagaya gaya hai, aur island ka hilna band kiya gaya hai. Chhat ka crack aur wall corners seal ho gaye hain, paintings deewar ke sath fit hain, indoor lamps brass rod se aur outdoor lamps deck poles par laga diye gaye hain, aur din ke aasman ka kala hissa aur sitare theek kar diye gaye hain.",
+  "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
+}

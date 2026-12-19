@@ -1,0 +1,137 @@
+{
+  "version": "5.1.2",
+  "build": 512,
+  "totalBytes": 9359611,
+  "files": [
+    {
+      "path": "apple-touch-icon.png",
+      "sha256": "de5c91f25a86a2cbef9f82ec0c55edad87a107a3427263210b222f18953c1b1a",
+      "size": 1298
+    },
+    {
+      "path": "assets/aistudio/image_29f34c40.png",
+      "sha256": "29f34c40105498e8547fb4bfaddb1d5868aef901b4c87aee655471f2db6c06c9",
+      "size": 111580
+    },
+    {
+      "path": "assets/aistudio/image_43ef38f4.png",
+      "sha256": "43ef38f48d6e27d4ced50d2d94c57cfc2502e5d673e9cdc7f9a3c758e6e62406",
+      "size": 105497
+    },
+    {
+      "path": "assets/aistudio/image_693e7930.png",
+      "sha256": "693e79306b31137f0a3f0a7427bc19c607bc9e27a3e9bc7431ba21cdd2b89f36",
+      "size": 100316
+    },
+    {
+      "path": "assets/aistudio/image_85aa8e21.png",
+      "sha256": "85aa8e211e268bfcae4914a5a46f8fcdfc17779b42716e48e5b357a10ccd9b02",
+      "size": 107779
+    },
+    {
+      "path": "assets/aistudio/image_867660c2.png",
+      "sha256": "867660c20560311b372d1c9b29fb20c182275d3c9258aa9160e3c30a29a9d0a3",
+      "size": 95381
+    },
+    {
+      "path": "assets/aistudio/image_a02b5643.png",
+      "sha256": "a02b56430fc0e584bd84641e9b1f27746aea2ce7a40256c2a9292ced70a145e4",
+      "size": 854100
+    },
+    {
+      "path": "assets/aistudio/image_a0a478e4.png",
+      "sha256": "a0a478e424b3dcfa442b90d1a4ee934a490a5674638fdd8559395b1742fcb671",
+      "size": 104602
+    },
+    {
+      "path": "assets/index-C5tIaV23.js",
+      "sha256": "e9bed5d8421859c8ed54d6f75a47317d53cf8873d687ca0366a101a86e82ddfb",
+      "size": 1890416
+    },
+    {
+      "path": "assets/index-DAn07MuG.css",
+      "sha256": "78086252286bcd3b48c71047c5357dd6f32bdd0f88aab2be128b3d660a9857fd",
+      "size": 76261
+    },
+    {
+      "path": "assets/menu_ocean_voyage_1797508787595-CXxQQdYi.jpg",
+      "sha256": "13fa005aa2af7c0e8f579e5631f26e24bdcbe1fb0eee747f9fe453e5c6083479",
+      "size": 1046690
+    },
+    {
+      "path": "favicon.ico",
+      "sha256": "bc88feae6081c308910ad43229d571b474c46641b44c6b102f2397ba54245bff",
+      "size": 319696
+    },
+    {
+      "path": "icon.svg",
+      "sha256": "974263c33e78b3c5aac2e3ab439c22513d9574ad2a31d65e539ccac67c495687",
+      "size": 561
+    },
+    {
+      "path": "index.html",
+      "sha256": "24ef03bab8f89af2f1132e345d446b7d352cb2272e12be7956f0a3201dc51454",
+      "size": 2142
+    },
+    {
+      "path": "manifest.webmanifest",
+      "sha256": "941d3ceda455e891ea4eca5f2ee3621ddac5802e05c1333b146ddf0ddb2bb493",
+      "size": 558
+    },
+    {
+      "path": "ota-hook.js",
+      "sha256": "6124dad6c27adac93e567d2ddfa3c1e5afc9eb0a850b10b1cd4c6369cf3ae132",
+      "size": 1575
+    },
+    {
+      "path": "pwa-192x192.png",
+      "sha256": "8112250b9b35f10a9be1dbe5a4a87658ec0c955a5187ea1048bef9764753a26d",
+      "size": 1539
+    },
+    {
+      "path": "pwa-512x512.png",
+      "sha256": "078236e42164e724977349d73aa9b21a304e8b52510d99e42488b146f7a54262",
+      "size": 6939
+    },
+    {
+      "path": "pwa-maskable-512x512.png",
+      "sha256": "70c82de4db4fe687d5523a02ced091fd2ff90c2e4922920d2a2674ae5c5a9d01",
+      "size": 6683
+    },
+    {
+      "path": "registerSW.js",
+      "sha256": "9742073ef7fc795e7673d98f272992843298426a0ffd8cb3507784df5143608b",
+      "size": 134
+    },
+    {
+      "path": "src/assets/images/itch_cover_art_1797534403133.jpg",
+      "sha256": "35e78caceef898a2d8ededb01a9b485738b1e35e929b74ff98bf7e1fe6a90511",
+      "size": 891780
+    },
+    {
+      "path": "src/assets/images/menu_ocean_voyage_1797508787595.jpg",
+      "sha256": "13fa005aa2af7c0e8f579e5631f26e24bdcbe1fb0eee747f9fe453e5c6083479",
+      "size": 1046690
+    },
+    {
+      "path": "src/assets/images/screenshot_engine_sabotage_1797534405009.jpg",
+      "sha256": "10635d645498a7ea7d624d6fbeb59e98f879dd558ac47e742c1cb6f95eb99bb8",
+      "size": 819781
+    },
+    {
+      "path": "src/assets/images/screenshot_saloon_debate_1797534403318.jpg",
+      "sha256": "2a625e79a4c32621d72c75dc353674ffe7cd81342bd2c6e64adc22fa38592488",
+      "size": 865617
+    },
+    {
+      "path": "src/assets/images/screenshot_ship_deck_1797534402191.jpg",
+      "sha256": "c69cfa66bf15d5bad0c9ea09fe123e49d314124d6f7e786b32f3fb25a0a7dc02",
+      "size": 900404
+    },
+    {
+      "path": "version.json",
+      "sha256": "f5e3fd6452818f52d4bb488312091410b84632c476a6bf0c1cbd2d06df442017",
+      "size": 1592
+    }
+  ]
+}
