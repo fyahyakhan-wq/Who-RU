@@ -95,8 +95,8 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
           if (fs.existsSync(distDir)) {
-            let version = '5.1.0';
-            let build = 510;
+            let version = '5.1.2';
+            let build = 512;
             try {
               const verPath = path.resolve(import.meta.dirname, 'public/version.json');
               if (fs.existsSync(verPath)) {

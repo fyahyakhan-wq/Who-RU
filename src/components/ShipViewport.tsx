@@ -1231,7 +1231,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           const eyeHeight = local.inVent ? 0.55 : local.alive ? 1.62 + bobOffset : 2.1;
 
           const swellRoll =
-            currentMapId === 'submersible' ? 0 : Math.sin(elapsed * 0.72) * 0.008;
+            currentMapId === 'submersible' || currentMapId === 'island'
+              ? 0
+              : Math.sin(elapsed * 0.72) * 0.008;
           camera.position.set(local.x, eyeHeight, local.z);
           _euler.set(local.pitch, local.yaw, swellRoll, 'YXZ');
           camera.quaternion.setFromEuler(_euler);

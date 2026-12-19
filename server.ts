@@ -292,7 +292,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.1.0', build: 510 });
+      res.json({ version: '5.1.2', build: 512 });
     }
   });
 

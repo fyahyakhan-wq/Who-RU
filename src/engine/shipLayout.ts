@@ -574,6 +574,8 @@ const GALLEON_WALLS: WallSegment[] = [
   { x1: 10.2, z1: -9.2, x2: 10.2, z2: -2.6, style: 'mahogany' },
   { x1: 10.2, z1: 2.6, x2: 10.2, z2: 9.5, style: 'mahogany' },
   // Forecastle Helm (Low half-railing boundaries handled via furniture + timber sides)
+  { x1: -8.2, z1: -22.5, x2: -3.4, z2: -22.5, style: 'mahogany' },
+  { x1: 3.4, z1: -22.5, x2: 8.2, z2: -22.5, style: 'mahogany' },
   { x1: -8.2, z1: -34.5, x2: -8.2, z2: -22.5, style: 'mahogany' },
   { x1: 8.2, z1: -34.5, x2: 8.2, z2: -22.5, style: 'mahogany' },
   // Stern Gangway & Cannon Powder Hold
@@ -713,6 +715,7 @@ const ISLAND_WALKABLE: ZoneBox[] = [
 ];
 
 const ISLAND_WALLS: WallSegment[] = [
+  // Harbor Tavern (Saloon)
   { x1: -10.0, z1: -11.0, x2: -3.8, z2: -11.0, style: 'mahogany' },
   { x1: 3.8, z1: -11.0, x2: 10.0, z2: -11.0, style: 'mahogany' },
   { x1: -10.0, z1: 11.0, x2: -3.8, z2: 11.0, style: 'mahogany' },
@@ -721,8 +724,49 @@ const ISLAND_WALLS: WallSegment[] = [
   { x1: -10.0, z1: 2.8, x2: -10.0, z2: 11.0, style: 'mahogany' },
   { x1: 10.0, z1: -11.0, x2: 10.0, z2: -2.8, style: 'mahogany' },
   { x1: 10.0, z1: 2.8, x2: 10.0, z2: 11.0, style: 'mahogany' },
+  // Palm Boardwalk & Market Crosswalk framing
+  { x1: -3.8, z1: -22.5, x2: -3.8, z2: -18.5, style: 'mahogany' },
+  { x1: 3.8, z1: -22.5, x2: 3.8, z2: -18.5, style: 'mahogany' },
+  { x1: -3.8, z1: -14.0, x2: -3.8, z2: -11.0, style: 'mahogany' },
+  { x1: 3.8, z1: -14.0, x2: 3.8, z2: -11.0, style: 'mahogany' },
+  { x1: -10.5, z1: -18.5, x2: -3.8, z2: -18.5, style: 'mahogany' },
+  { x1: 3.8, z1: -18.5, x2: 10.5, z2: -18.5, style: 'mahogany' },
+  { x1: -10.5, z1: -14.0, x2: -3.8, z2: -14.0, style: 'mahogany' },
+  { x1: 3.8, z1: -14.0, x2: 10.5, z2: -14.0, style: 'mahogany' },
+  // Signal Tower (Comms - NW)
+  { x1: -19.8, z1: -22.5, x2: -10.5, z2: -22.5, style: 'cream' },
+  { x1: -19.8, z1: -11.0, x2: -10.5, z2: -11.0, style: 'cream' },
+  { x1: -19.8, z1: -22.5, x2: -19.8, z2: -11.0, style: 'cream' },
+  { x1: -10.5, z1: -22.5, x2: -10.5, z2: -18.5, style: 'cream' },
+  { x1: -10.5, z1: -14.0, x2: -10.5, z2: -11.0, style: 'cream' },
+  // Island Herbalist (Medbay - NE)
+  { x1: 10.5, z1: -22.5, x2: 19.8, z2: -22.5, style: 'cream' },
+  { x1: 10.5, z1: -11.0, x2: 19.8, z2: -11.0, style: 'cream' },
+  { x1: 19.8, z1: -22.5, x2: 19.8, z2: -11.0, style: 'cream' },
+  { x1: 10.5, z1: -22.5, x2: 10.5, z2: -18.5, style: 'cream' },
+  { x1: 10.5, z1: -14.0, x2: 10.5, z2: -11.0, style: 'cream' },
+  // Smuggler Dock (Cargo - W)
+  { x1: -19.8, z1: -9.5, x2: -10.5, z2: -9.5, style: 'mahogany' },
+  { x1: -19.8, z1: 9.5, x2: -10.5, z2: 9.5, style: 'mahogany' },
+  { x1: -19.8, z1: -9.5, x2: -19.8, z2: -2.5, style: 'mahogany' },
+  { x1: -19.8, z1: 2.5, x2: -19.8, z2: 9.5, style: 'mahogany' },
+  { x1: -10.5, z1: -9.5, x2: -10.5, z2: -2.8, style: 'mahogany' },
+  { x1: -10.5, z1: 2.8, x2: -10.5, z2: 9.5, style: 'mahogany' },
+  // Beach Grill & Rum (Galley - E)
+  { x1: 10.5, z1: -9.5, x2: 19.8, z2: -9.5, style: 'mahogany' },
+  { x1: 10.5, z1: 9.5, x2: 19.8, z2: 9.5, style: 'mahogany' },
+  { x1: 19.8, z1: -9.5, x2: 19.8, z2: -2.5, style: 'mahogany' },
+  { x1: 19.8, z1: 2.5, x2: 19.8, z2: 9.5, style: 'mahogany' },
+  { x1: 10.5, z1: -9.5, x2: 10.5, z2: -2.8, style: 'mahogany' },
+  { x1: 10.5, z1: 2.8, x2: 10.5, z2: 9.5, style: 'mahogany' },
+  // Cliff Lighthouse (Bridge - N; front observation window built in shipBuilder)
+  { x1: -8.0, z1: -22.5, x2: -3.8, z2: -22.5, style: 'cream' },
+  { x1: 3.8, z1: -22.5, x2: 8.0, z2: -22.5, style: 'cream' },
   { x1: -8.0, z1: -35.0, x2: -8.0, z2: -22.5, style: 'cream' },
   { x1: 8.0, z1: -35.0, x2: 8.0, z2: -22.5, style: 'cream' },
+  // Jungle Shortcut & Sunken Treasure Cove (S)
+  { x1: -3.8, z1: 11.0, x2: -3.8, z2: 21.2, style: 'mahogany' },
+  { x1: 3.8, z1: 11.0, x2: 3.8, z2: 21.2, style: 'mahogany' },
   { x1: -12.5, z1: 21.2, x2: -3.8, z2: 21.2, style: 'mahogany' },
   { x1: 3.8, z1: 21.2, x2: 12.5, z2: 21.2, style: 'mahogany' },
   { x1: -12.5, z1: 21.2, x2: -12.5, z2: 34.0, style: 'mahogany' },
@@ -733,9 +777,15 @@ const ISLAND_WALLS: WallSegment[] = [
 const ISLAND_FURNITURE: ObstacleBox[] = [
   { xMin: -2.15, xMax: 2.15, zMin: -5.85, zMax: 5.85 },
   ...BANQUET_SEATS.map((s) => ({ xMin: s.x - 0.36, xMax: s.x + 0.36, zMin: s.z - 0.36, zMax: s.z + 0.36 })),
+  // Cliff Lighthouse front window wall & helm pedestal
+  { xMin: -8.25, xMax: 8.25, zMin: -35.25, zMax: -34.75 },
+  { xMin: -1.75, xMax: 1.75, zMin: -32.7, zMax: -31.1 },
+  // Outer harbor balustrade perimeter colliders
   { xMin: -24.8, xMax: -24.3, zMin: -41.0, zMax: 33.0 },
   { xMin: 24.3, xMax: 24.8, zMin: -41.0, zMax: 33.0 },
   { xMin: -24.8, xMax: 24.8, zMin: -40.8, zMax: -40.3 },
+  { xMin: -24.8, xMax: -12.5, zMin: 32.3, zMax: 32.8 },
+  { xMin: 12.5, xMax: 24.8, zMin: 32.3, zMax: 32.8 },
 ];
 
 const ISLAND_MAP: MapDefinition = {
