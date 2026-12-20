@@ -67,11 +67,13 @@ export interface ShipViewportProps {
   onCycleJukebox?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
   triggerKnifeSwingRef?: React.MutableRefObject<(() => void) | null>;
+  toggleFlashlightRef?: React.MutableRefObject<(() => void) | null>;
   mobileMoveRef?: React.MutableRefObject<{ x: number; y: number; sprint: boolean }>;
   activeTaskType?: ShipTask['type'] | null;
   lobbyPlayersRef?: React.MutableRefObject<LobbyPlayer[]>;
   lobbyRemotePosRef?: React.MutableRefObject<Map<string, { x: number; z: number; yaw: number; speed: number }>>;
   onLobbyLocalMove?: (x: number, z: number, yaw: number, speed: number) => void;
+  onMovementTelemetry?: (staminaPct: number, flashlightOn: boolean) => void;
   moveSpeedMult?: number;
 }
 
@@ -101,11 +103,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
   onCycleJukebox,
   onPointerLockChange,
   triggerKnifeSwingRef,
+  toggleFlashlightRef,
   mobileMoveRef,
   activeTaskType = null,
   lobbyPlayersRef,
   lobbyRemotePosRef,
   onLobbyLocalMove,
+  onMovementTelemetry,
   moveSpeedMult = 1,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -150,6 +154,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onCycleJukebox,
     onPointerLockChange,
     onLobbyLocalMove,
+    onMovementTelemetry,
   });
   callbacksRef.current = {
     onIntroPhaseChange,
@@ -164,6 +169,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     onCycleJukebox,
     onPointerLockChange,
     onLobbyLocalMove,
+    onMovementTelemetry,
   };
 
   const knifeSwingTimeRef = useRef(0);
@@ -216,19 +222,19 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.shadows;
     renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    const hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x1a4259, isMobileGpu ? 1.18 : 0.95);
-    const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.85);
+    const hemiLight = new THREE.HemisphereLight(0xc2e4ff, 0x1a4259, isMobileGpu ? 1.18 : 0.96);
+    const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.88);
     moonKey.position.set(-34, 48, -65);
     moonKey.castShadow = !isSoftwareGl && settingsRef.current.shadows;
-    moonKey.shadow.mapSize.set(isMobileGpu ? 512 : 1024, isMobileGpu ? 512 : 1024);
+    moonKey.shadow.mapSize.set(isMobileGpu ? 1024 : 2048, isMobileGpu ? 1024 : 2048);
     moonKey.shadow.camera.near = 5;
-    moonKey.shadow.camera.far = 160;
-    moonKey.shadow.camera.left = -45;
-    moonKey.shadow.camera.right = 45;
-    moonKey.shadow.camera.top = 45;
-    moonKey.shadow.camera.bottom = -45;
-    moonKey.shadow.bias = -0.0005;
-    moonKey.shadow.normalBias = 0.02;
+    moonKey.shadow.camera.far = 165;
+    moonKey.shadow.camera.left = -46;
+    moonKey.shadow.camera.right = 46;
+    moonKey.shadow.camera.top = 46;
+    moonKey.shadow.camera.bottom = -46;
+    moonKey.shadow.bias = -0.00045;
+    moonKey.shadow.normalBias = 0.022;
 
     const applyQuality = () => {
       const q = settingsRef.current.graphicsQuality;
@@ -286,23 +292,74 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       timeOfDayRef.current,
     );
 
-    const lobbyRoomWorld = buildLobbyRoomWorld(lobbyThemeRef.current);
+    const lobbyRoomWorld = buildLobbyRoomWorld(lobbyThemeRef.current, textures);
     lobbyRoomWorld.group.visible = false;
     scene.add(lobbyRoomWorld.group);
     applyLobbyThemeRef.current = (t: LobbyTheme) => lobbyRoomWorld.setTheme(t);
 
-    // First-Person ViewModel (Officer Sleeves + Gloved Hands + Knife / Fuel Can / Wrench)
+    // First-Person ViewModel (Tactile Woven Sleeves + Leather Gloves + Knife / Torch / Fuel Can / Wrench)
     const viewModel = new THREE.Group();
-    const vmSleeveMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55 });
-    const vmGloveMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
-    const vmBrassMat = new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.25, metalness: 0.9 });
+    const vmSleeveMat = new THREE.MeshStandardMaterial({
+      normalMap: textures.fabricNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      color: 0x2563eb,
+      roughness: 0.72,
+      metalness: 0.06,
+    });
+    const vmGloveMat = new THREE.MeshStandardMaterial({
+      normalMap: textures.leatherNormal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      color: 0x111827,
+      roughness: 0.42,
+      metalness: 0.18,
+    });
+    const vmBrassMat = new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.22, metalness: 0.92 });
 
-    // 1. Imposter Blade ViewModel
+    // Tactical Camera-Mounted Brass Officer Flashlight (Left/Off-Hand + SpotLight)
+    const flashSpot = new THREE.SpotLight(0xfff1d0, 0, 32, Math.PI * 0.23, 0.55, 1.3);
+    flashSpot.position.set(-0.22, -0.14, -0.25);
+    const flashTarget = new THREE.Object3D();
+    flashTarget.position.set(0, -0.08, -12);
+    camera.add(flashTarget);
+    flashSpot.target = flashTarget;
+    camera.add(flashSpot);
+
+    const vmFlashGroup = new THREE.Group();
+    const flArm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.28, 12), vmSleeveMat);
+    flArm.rotation.set(Math.PI / 2 - 0.25, 0, -0.18);
+    flArm.position.set(-0.26, -0.27, -0.38);
+    vmFlashGroup.add(flArm);
+    const flCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.048, 0.05, 12), vmBrassMat);
+    flCuff.rotation.set(Math.PI / 2 - 0.25, 0, -0.18);
+    flCuff.position.set(-0.24, -0.23, -0.49);
+    vmFlashGroup.add(flCuff);
+    const flGlove = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), vmGloveMat);
+    flGlove.position.set(-0.24, -0.22, -0.52);
+    vmFlashGroup.add(flGlove);
+    const flBody = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.024, 0.19, 14), vmBrassMat);
+    flBody.rotation.x = Math.PI / 2 - 0.08;
+    flBody.position.set(-0.24, -0.20, -0.56);
+    vmFlashGroup.add(flBody);
+    const flLens = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.03, 0.04, 14),
+      new THREE.MeshBasicMaterial({ color: 0xfef3c7 }),
+    );
+    flLens.rotation.x = Math.PI / 2 - 0.08;
+    flLens.position.set(-0.24, -0.19, -0.66);
+    vmFlashGroup.add(flLens);
+    vmFlashGroup.visible = false;
+    camera.add(vmFlashGroup);
+
+    // 1. Imposter Blade ViewModel (Cuffed Officer Forearm + Brass Ring + Leather Grip)
     const vmKnifeGroup = new THREE.Group();
     const vmHand = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.28, 12), vmSleeveMat);
     vmHand.rotation.x = Math.PI / 2 - 0.35;
     vmHand.position.set(0.28, -0.27, -0.4);
     vmKnifeGroup.add(vmHand);
+    const vmHandCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.05, 0.045, 12), vmBrassMat);
+    vmHandCuff.rotation.x = Math.PI / 2 - 0.35;
+    vmHandCuff.position.set(0.28, -0.23, -0.5);
+    vmKnifeGroup.add(vmHandCuff);
     const vmGlove = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), vmGloveMat);
     vmGlove.position.set(0.28, -0.22, -0.53);
     vmKnifeGroup.add(vmGlove);
@@ -457,6 +514,27 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     let lastNearbyCheck = 0;
     let lastViewportMode: ViewportMode = modeRef.current;
 
+    // Realistic Movement Physics, Sprint Stamina & Tactical Flashlight State
+    let physVelX = 0;
+    let physVelZ = 0;
+    let stamina = 100;
+    let sprintExhausted = false;
+    let dynamicFovOffset = 0;
+    let camStrafeRoll = 0;
+    let lastTelemetryPush = 0;
+    let flashlightOn = timeOfDayRef.current === 'night' || mapIdRef.current === 'submersible';
+    let flashlightUserOverride = false;
+
+    const toggleFlashlight = () => {
+      flashlightOn = !flashlightOn;
+      flashlightUserOverride = true;
+      soundEngine.playFlashlightClick();
+      callbacksRef.current.onMovementTelemetry?.(Math.round(stamina), flashlightOn);
+    };
+    if (toggleFlashlightRef) {
+      toggleFlashlightRef.current = toggleFlashlight;
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
         return;
@@ -512,6 +590,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       else if (e.code === 'KeyR') callbacksRef.current.onActionKey?.('R');
       else if (e.code === 'KeyQ') callbacksRef.current.onActionKey?.('Q');
       else if (e.code === 'KeyV') callbacksRef.current.onActionKey?.('V');
+      else if (e.code === 'KeyL' || e.code === 'KeyT') toggleFlashlight();
       else if (e.code === 'Tab') {
         e.preventDefault();
         callbacksRef.current.onActionKey?.('Tab');
@@ -720,6 +799,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           rig = createCharacterModel(p.name, p.color, p.role, {
             hatId: p.hatId,
             visorId: p.visorId,
+            textures,
           });
           shipWorld.shipGroup.add(rig.group);
           charRigs.set(p.id, rig);
@@ -860,8 +940,9 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         lastViewportMode = currentMode;
       }
 
-      if (camera.fov !== settingsRef.current.fov) {
-        camera.fov = settingsRef.current.fov;
+      const targetBaseFov = settingsRef.current.fov + dynamicFovOffset;
+      if (Math.abs(camera.fov - targetBaseFov) > 0.05) {
+        camera.fov = targetBaseFov;
         camera.updateProjectionMatrix();
       }
       renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.shadows;
@@ -967,6 +1048,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               hatId: lp.hatId,
               visorId: lp.visorId,
               showRoleGear: false,
+              textures,
             });
             lobbyRoomWorld.group.add(rig.group);
             const pet = createPetModel(petKey);
@@ -1079,6 +1161,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
       if (currentMode === 'menu_preview') {
         viewModel.visible = false;
+        vmFlashGroup.visible = false;
+        flashSpot.intensity = 0;
         knifeSpot.intensity = 0;
         const angle = elapsed * 0.14;
         camera.position.set(
@@ -1088,9 +1172,12 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         );
         camera.lookAt(0, 2.2, -8);
       } else if (currentMode === 'lobby_room') {
-        // Handled above
+        vmFlashGroup.visible = false;
+        flashSpot.intensity = 0;
       } else if (currentMode === 'intro_cinematic') {
         viewModel.visible = false;
+        vmFlashGroup.visible = false;
+        flashSpot.intensity = 0;
         introElapsed += dt;
 
         const killerSeat = activeMap.banquetSeats[killerSeatRef.current % activeMap.banquetSeats.length];
@@ -1164,39 +1251,71 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
           if (!Number.isFinite(local.yaw)) local.yaw = 0;
           if (!Number.isFinite(local.pitch)) local.pitch = 0;
 
+          let activeSprint = false;
           if (local.alive && !local.inVent) {
-            const sprinting = keys['ShiftLeft'] || keys['ShiftRight'] || joy.sprint;
-            const moveSpeed = (sprinting ? 6.6 : 4.6) * moveSpeedMultRef.current;
+            const wantSprint = Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || joy.sprint);
+            const movingInput = Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05;
 
-            if (Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05) {
+            if (wantSprint && movingInput && !sprintExhausted && stamina > 1) {
+              activeSprint = true;
+              stamina = Math.max(0, stamina - dt * 21);
+              if (stamina <= 0.5) sprintExhausted = true;
+            } else {
+              stamina = Math.min(100, stamina + dt * (movingInput ? 11 : 18));
+              if (sprintExhausted && stamina >= 18) sprintExhausted = false;
+            }
+
+            const moveSpeed = (activeSprint ? 6.8 : 4.55) * moveSpeedMultRef.current;
+            let targetVx = 0;
+            let targetVz = 0;
+            if (movingInput) {
               const sinY = Math.sin(local.yaw);
               const cosY = Math.cos(local.yaw);
-              let vx = -sinY * forward + cosY * strafe;
-              let vz = -cosY * forward - sinY * strafe;
+              const rawVx = -sinY * forward + cosY * strafe;
+              const rawVz = -cosY * forward - sinY * strafe;
               const mag = Math.min(1, Math.hypot(forward, strafe));
-              const len = Math.hypot(vx, vz) || 1;
-              vx = (vx / len) * moveSpeed * mag * dt;
-              vz = (vz / len) * moveSpeed * mag * dt;
+              const len = Math.hypot(rawVx, rawVz) || 1;
+              targetVx = (rawVx / len) * moveSpeed * mag;
+              targetVz = (rawVz / len) * moveSpeed * mag;
+            }
 
+            // Physical acceleration & surface inertia
+            const accelRate = movingInput ? 14.5 : 11.5;
+            const lerpT = Math.min(1, dt * accelRate);
+            physVelX = THREE.MathUtils.lerp(physVelX, targetVx, lerpT);
+            physVelZ = THREE.MathUtils.lerp(physVelZ, targetVz, lerpT);
+            const curSpeed = Math.hypot(physVelX, physVelZ);
+
+            if (curSpeed > 0.06) {
               const resolved = resolvePlayerMovement(
                 local.x,
                 local.z,
-                local.x + vx,
-                local.z + vz,
+                local.x + physVelX * dt,
+                local.z + physVelZ * dt,
                 0.62,
                 currentMapId,
               );
               local.x = Number.isFinite(resolved.x) ? resolved.x : local.x;
               local.z = Number.isFinite(resolved.z) ? resolved.z : local.z;
-              local.speed = moveSpeed * mag;
+              local.speed = curSpeed;
 
-              stepAccumulator += dt * (sprinting ? 2.8 : 2.0);
+              stepAccumulator += dt * (curSpeed / 2.25);
               if (stepAccumulator >= 1) {
                 stepAccumulator = 0;
                 const room = getRoomAt(local.x, local.z, currentMapId);
-                soundEngine.playFootstep(room?.indoor ?? true);
+                const surfaceKind =
+                  currentMapId === 'submersible'
+                    ? 'metal'
+                    : room?.id === 'engine'
+                      ? 'metal'
+                      : currentMapId === 'island' && !(room?.indoor ?? false)
+                        ? 'sand'
+                        : 'wood';
+                soundEngine.playFootstep(surfaceKind, activeSprint);
               }
             } else {
+              physVelX = 0;
+              physVelZ = 0;
               local.speed = 0;
             }
           }
@@ -1224,9 +1343,27 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             }
           }
 
+          // Dynamic Sprint FOV, Two-Beat Realistic Stride Bob & Subtle Camera Lean
+          dynamicFovOffset = THREE.MathUtils.lerp(
+            dynamicFovOffset,
+            activeSprint && local.speed > 5.0 ? 4.2 : 0,
+            Math.min(1, dt * 8),
+          );
+          camStrafeRoll = THREE.MathUtils.lerp(
+            camStrafeRoll,
+            local.alive && !local.inVent ? -strafe * 0.017 : 0,
+            Math.min(1, dt * 10),
+          );
+
+          const cadenceFreq = activeSprint ? 12.6 : 9.4;
+          const bobMag = THREE.MathUtils.clamp(local.speed / 5.5, 0, 1);
           const bobOffset =
-            settingsRef.current.headBob && local.speed > 0.2 && local.alive
-              ? Math.sin(elapsed * 11) * 0.045
+            settingsRef.current.headBob && local.speed > 0.25 && local.alive
+              ? Math.sin(elapsed * cadenceFreq) * 0.048 * bobMag
+              : Math.sin(elapsed * 1.9) * 0.008;
+          const bobSwayX =
+            settingsRef.current.headBob && local.speed > 0.25 && local.alive
+              ? Math.cos(elapsed * cadenceFreq * 0.5) * 0.018 * bobMag
               : 0;
           const eyeHeight = local.inVent ? 0.55 : local.alive ? 1.62 + bobOffset : 2.1;
 
@@ -1234,12 +1371,43 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             currentMapId === 'submersible' || currentMapId === 'island'
               ? 0
               : Math.sin(elapsed * 0.72) * 0.008;
-          camera.position.set(local.x, eyeHeight, local.z);
-          _euler.set(local.pitch, local.yaw, swellRoll, 'YXZ');
+          camera.position.set(
+            local.x + Math.cos(local.yaw) * bobSwayX,
+            eyeHeight,
+            local.z - Math.sin(local.yaw) * bobSwayX,
+          );
+          _euler.set(local.pitch, local.yaw, swellRoll + camStrafeRoll, 'YXZ');
           camera.quaternion.setFromEuler(_euler);
+
+          // Automatic Flashlight activation during blackouts if player hasn't manually toggled
+          if (sabotageRef.current.active === 'lights' && !flashlightUserOverride) {
+            flashlightOn = true;
+          }
 
           const taskMode = activeTaskTypeRef.current;
           vmSleeveMat.color.set(local.color);
+
+          const showTorch =
+            flashlightOn &&
+            local.alive &&
+            !local.inVent &&
+            taskMode !== 'wires' &&
+            taskMode !== 'manifest' &&
+            taskMode !== 'fuel';
+          vmFlashGroup.visible = showTorch;
+          flashSpot.intensity = flashlightOn && local.alive && !local.inVent ? 18 : 0;
+          if (showTorch) {
+            vmFlashGroup.position.set(
+              bobSwayX * 0.4,
+              Math.sin(elapsed * 2.5) * 0.007 + (local.speed > 0.3 ? Math.sin(elapsed * cadenceFreq) * 0.012 : 0),
+              0,
+            );
+          }
+
+          if (elapsed - lastTelemetryPush > 0.12) {
+            lastTelemetryPush = elapsed;
+            callbacksRef.current.onMovementTelemetry?.(Math.round(stamina), flashlightOn);
+          }
 
           const showFuelAnim = local.alive && !local.inVent && taskMode === 'fuel';
           const showWiresAnim =
@@ -1455,6 +1623,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       timer.dispose();
       lobbyRoomWorld.dispose();
       shipWorld.dispose();
+      textures.disposeAll();
       renderer.dispose();
       if (canvas.parentElement === container) {
         container.removeChild(canvas);

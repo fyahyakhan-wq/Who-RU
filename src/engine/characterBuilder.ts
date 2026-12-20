@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { HatId, PetId, RoleId, VisorId } from '../types/game';
+import type { ShipTextures } from './textures';
 
 export interface CharacterRig {
   group: THREE.Group;
@@ -165,45 +166,56 @@ export function createCharacterModel(
   name: string,
   colorHex: string,
   role: RoleId,
-  options?: { showRoleGear?: boolean; hatId?: HatId; visorId?: VisorId },
+  options?: { showRoleGear?: boolean; hatId?: HatId; visorId?: VisorId; textures?: ShipTextures },
 ): CharacterRig {
   const group = new THREE.Group();
   const showGear = options?.showRoleGear ?? true;
   const hatId: HatId = options?.hatId || 'none';
   const visorId: VisorId = options?.visorId || 'standard';
+  const textures = options?.textures;
 
   const suitColor = new THREE.Color(colorHex);
   const darkerTrim = suitColor.clone().multiplyScalar(0.55);
 
   const suitMat = new THREE.MeshStandardMaterial({
+    normalMap: textures?.fabricNormal || null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     color: suitColor,
-    roughness: 0.56,
-    metalness: 0.08,
+    roughness: 0.72,
+    metalness: 0.06,
   });
   const lapelMat = new THREE.MeshStandardMaterial({
+    normalMap: textures?.fabricNormal || null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     color: darkerTrim,
-    roughness: 0.62,
-    metalness: 0.1,
-  });
-  const trouserMat = new THREE.MeshStandardMaterial({
-    color: 0x161f2e,
-    roughness: 0.72,
+    roughness: 0.74,
     metalness: 0.08,
   });
+  const trouserMat = new THREE.MeshStandardMaterial({
+    normalMap: textures?.fabricNormal || null,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    color: 0x161f2e,
+    roughness: 0.78,
+    metalness: 0.06,
+  });
   const turtleneckMat = new THREE.MeshStandardMaterial({
+    normalMap: textures?.fabricNormal || null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     color: 0xe2e8f0,
-    roughness: 0.8,
+    roughness: 0.84,
     metalness: 0.02,
   });
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xd4a353,
-    roughness: 0.22,
-    metalness: 0.9,
+    roughness: 0.2,
+    metalness: 0.92,
   });
   const bootMat = new THREE.MeshStandardMaterial({
+    normalMap: textures?.leatherNormal || null,
+    normalScale: new THREE.Vector2(0.95, 0.95),
     color: 0x12151a,
     roughness: 0.42,
-    metalness: 0.24,
+    metalness: 0.22,
   });
   const frameDarkMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -859,23 +871,29 @@ export function createCharacterModel(
 
   const animateWalk = (speed: number, time: number) => {
     if (speed > 0.25) {
-      const swing = Math.sin(time * 9.5) * Math.min(0.65, speed * 0.14);
+      const freq = speed > 5.4 ? 11.2 : 9.2;
+      const swing = Math.sin(time * freq) * Math.min(0.68, speed * 0.135);
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.72;
+      leftArm.rotation.x = -swing * 0.74;
       if (!knifeGroup.visible) {
-        rightArm.rotation.x = swing * 0.72;
+        rightArm.rotation.x = swing * 0.74;
       }
-      torsoGroup.rotation.y = swing * 0.08;
-      group.position.y = Math.abs(Math.sin(time * 9.5)) * 0.04;
+      torsoGroup.rotation.y = swing * 0.09;
+      torsoGroup.rotation.z = Math.cos(time * freq) * 0.025;
+      headGroup.rotation.y = THREE.MathUtils.lerp(headGroup.rotation.y, 0, 0.12);
+      group.position.y = Math.abs(Math.sin(time * freq)) * 0.045;
     } else {
       leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, 0.15);
       rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, 0.15);
       leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0, 0.15);
       if (!knifeGroup.visible) {
-        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0, 0.15);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, Math.sin(time * 1.9) * 0.03, 0.15);
       }
       torsoGroup.rotation.y = THREE.MathUtils.lerp(torsoGroup.rotation.y, 0, 0.15);
+      torsoGroup.rotation.z = THREE.MathUtils.lerp(torsoGroup.rotation.z, 0, 0.15);
+      torsoGroup.scale.y = 1 + Math.sin(time * 2.1) * 0.012;
+      headGroup.rotation.y = Math.sin(time * 0.7) * 0.08;
       group.position.y = THREE.MathUtils.lerp(group.position.y, 0, 0.15);
     }
     if (shieldRing.visible) {
@@ -907,41 +925,64 @@ export function createDeadBodyMesh(colorHex: string, playerName: string): THREE.
   const g = new THREE.Group();
   const suitMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(colorHex),
-    roughness: 0.5,
-    metalness: 0.1,
+    roughness: 0.65,
+    metalness: 0.08,
   });
+  const trouserMat = new THREE.MeshStandardMaterial({ color: 0x161f2e, roughness: 0.78 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x12151a, roughness: 0.45 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.25, metalness: 0.9 });
   const bloodMat = new THREE.MeshStandardMaterial({
     color: 0x7f1d1d,
-    roughness: 0.2,
-    metalness: 0.1,
+    roughness: 0.14,
+    metalness: 0.08,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
 
-  const pool = new THREE.Mesh(new THREE.CircleGeometry(0.68, 20), bloodMat);
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(0.76, 24), bloodMat);
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = 0.025;
   g.add(pool);
 
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.65, 14), suitMat);
+  // Slumped coat torso + trousers lying on deck
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.56, 14), suitMat);
   body.rotation.z = Math.PI / 2;
-  body.position.set(0, 0.24, 0);
+  body.position.set(0.05, 0.23, 0);
   body.castShadow = true;
   g.add(body);
 
+  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.44, 12), trouserMat);
+  legs.rotation.z = Math.PI / 2;
+  legs.rotation.y = 0.22;
+  legs.position.set(-0.36, 0.16, 0.08);
+  g.add(legs);
+
+  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.22), bootMat);
+  boot.position.set(-0.62, 0.12, 0.14);
+  g.add(boot);
+
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.07, 14), bootMat);
+  belt.rotation.z = Math.PI / 2;
+  belt.position.set(-0.14, 0.22, 0);
+  g.add(belt);
+
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.05), brassMat);
+  buckle.position.set(-0.14, 0.44, 0);
+  g.add(buckle);
+
   const bone = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.06, 0.26, 10),
+    new THREE.CylinderGeometry(0.055, 0.055, 0.24, 10),
     new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 }),
   );
   bone.rotation.z = Math.PI / 2;
-  bone.position.set(0.42, 0.25, 0);
+  bone.position.set(0.42, 0.24, 0);
   g.add(bone);
 
   const tex = makeNameplateTexture(`† ${playerName}`, '#ef4444');
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-  sprite.position.set(0, 0.9, 0);
-  sprite.scale.set(1.15, 0.25, 1);
+  sprite.position.set(0, 0.95, 0);
+  sprite.scale.set(1.18, 0.26, 1);
   g.add(sprite);
 
   return g;

@@ -1,8 +1,8 @@
 {
-  "version": "5.1.6",
-  "build": 516,
+  "version": "5.2.0",
+  "build": 520,
   "releasedAt": "2026-12-20",
-  "notesEn": "v5.1.6 Automatic In-Game Update & Localhost Auth Fix: Older EXEs now update automatically right inside the game when you tap Update Now (no browser or manual installer download needed), fixing Browser Google Sign-In and disabling stale localhost Service Worker caching.",
-  "notesUr": "v5.1.6 Automatic In-Game Update & Google Sign-In Fix: Ab purani EXE mein bhi browser se kuch download nahi karna padega — bas game ke andar Update Now dabayein aur game khud update aur restart hokar Google Sign-In theek kar dega.",
+  "notesEn": "v5.2.0 Photorealistic Overhaul (23+ MB Asset Pack): High-resolution PBR wood/steel/stone/sand/fabric/leather normal & roughness maps, volumetric sky clouds & Gerstner wave shaders, detailed 3D consoles for every ship task, physical acceleration inertia, sprint stamina, tactical brass flashlight [L], and surface-aware stereo WAV acoustics.",
+  "notesUr": "v5.2.0 Photorealistic Overhaul (23+ MB Real Graphics & Sound Pack): Ab har map, jahaz, deewar, samundar, aasman ke badal, kapde, aur task machines asli 3D PBR textures ke sath hain — naye Sprint Stamina, asli movement weight, Flashlight [L], aur asli footstep/samundar ki stereo awazein shamil hain.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   Flame,
+  Flashlight,
   Mic,
   MicOff,
   Pause,
@@ -92,6 +93,9 @@ interface GameHudProps {
   onQuickRestart?: () => void;
   onAddAllCrewmates?: () => void;
   onCommendPlayer?: (playerName: string) => void;
+  staminaPct?: number;
+  flashlightOn?: boolean;
+  onToggleFlashlight?: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -143,6 +147,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   onQuickRestart,
   onAddAllCrewmates,
   onCommendPlayer,
+  staminaPct = 100,
+  flashlightOn = false,
+  onToggleFlashlight,
 }) => {
   const [emoteOpen, setEmoteOpen] = useState(false);
   const t = useT(language);
@@ -522,6 +529,32 @@ export const GameHud: React.FC<GameHudProps> = ({
             )}
           </div>
         )}
+
+        {/* Sprint Stamina Telemetry */}
+        {localPlayer.alive && (
+          <div className="hud-glass px-2.5 py-1 sm:px-3.5 sm:py-1.5 bg-[#070b12]/84 border border-white/10 rounded-lg w-40 sm:w-60 space-y-1">
+            <div className="flex justify-between text-[10px] sm:text-[11px]">
+              <span className="font-semibold text-slate-300">
+                {language === 'ur' ? 'Stamina (Shift)' : 'Sprint Stamina'}
+              </span>
+              <span
+                className={`font-mono-tabular font-semibold ${
+                  staminaPct < 25 ? 'text-rose-400' : 'text-sky-300'
+                }`}
+              >
+                {Math.max(0, Math.min(100, Math.round(staminaPct)))}%
+              </span>
+            </div>
+            <div className="w-full h-1 bg-[#141d2e] rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  staminaPct < 25 ? 'bg-rose-500' : 'bg-sky-400'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, staminaPct))}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Top-Right: Compact Vessel Schematic Minimap */}
@@ -738,6 +771,21 @@ export const GameHud: React.FC<GameHudProps> = ({
               {sabotage.cooldown > 0 && ` (${Math.max(0, Math.ceil(sabotage.cooldown))}s)`}
             </button>
           </>
+        )}
+
+        {onToggleFlashlight && localPlayer.alive && (
+          <button
+            type="button"
+            onClick={onToggleFlashlight}
+            className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-[11px] sm:text-xs font-semibold flex items-center gap-1 whitespace-nowrap ${
+              flashlightOn
+                ? 'bg-amber-950/85 border-amber-400/70 text-amber-200'
+                : 'bg-[#141e30] border-white/15 text-slate-300 hover:border-amber-400'
+            }`}
+          >
+            <Flashlight className={`w-3.5 h-3.5 ${flashlightOn ? 'text-amber-300' : 'text-slate-400'}`} />
+            Torch [L]
+          </button>
         )}
 
         {onOpenCameras && (

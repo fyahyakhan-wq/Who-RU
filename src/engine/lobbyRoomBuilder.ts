@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 import type { LobbyTheme } from '../types/game';
+import type { ShipTextures } from './textures';
 
 export interface LobbyRoomWorld {
   group: THREE.Group;
@@ -21,13 +22,16 @@ const LOBBY_THEME_COLORS: Record<
   LobbyTheme,
   { wall: number; floor: number; rug: number; accent: number; windowGlow: number; hemiTop: number }
 > = {
-  royal_gold: { wall: 0x261810, floor: 0x3b2416, rug: 0x7f1d2e, accent: 0xd4a353, windowGlow: 0x0ea5e9, hemiTop: 0xfef3c7 },
-  pirate_tavern: { wall: 0x2c1b12, floor: 0x3d2a18, rug: 0x5c2d0e, accent: 0xf59e0b, windowGlow: 0x0d9488, hemiTop: 0xfde68a },
-  winter_snow: { wall: 0x1e293b, floor: 0x334155, rug: 0x0369a1, accent: 0xbae6fd, windowGlow: 0x7dd3fc, hemiTop: 0xe0f2fe },
-  halloween: { wall: 0x1a1026, floor: 0x23171f, rug: 0x581c87, accent: 0xf97316, windowGlow: 0x7e22ce, hemiTop: 0xfdba74 },
+  royal_gold: { wall: 0x3b2418, floor: 0xc29e7a, rug: 0xffffff, accent: 0xd4a353, windowGlow: 0x0ea5e9, hemiTop: 0xfef3c7 },
+  pirate_tavern: { wall: 0x452719, floor: 0xb08962, rug: 0xf2c9a0, accent: 0xf59e0b, windowGlow: 0x0d9488, hemiTop: 0xfde68a },
+  winter_snow: { wall: 0x26354a, floor: 0x8ea0b5, rug: 0x7dd3fc, accent: 0xbae6fd, windowGlow: 0x7dd3fc, hemiTop: 0xe0f2fe },
+  halloween: { wall: 0x2b193d, floor: 0x6e5561, rug: 0xc084fc, accent: 0xf97316, windowGlow: 0x7e22ce, hemiTop: 0xfdba74 },
 };
 
-export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): LobbyRoomWorld {
+export function buildLobbyRoomWorld(
+  initialTheme: LobbyTheme = 'royal_gold',
+  textures?: ShipTextures,
+): LobbyRoomWorld {
   const group = new THREE.Group();
   const roomHalfW = 7.4;
   const roomHalfD = 6.2;
@@ -45,36 +49,89 @@ export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): Lo
     return m;
   };
 
-  // Warm nautical materials
+  // Warm photorealistic PBR nautical materials
   const floorMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x3b2416, roughness: 0.62, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.teakWood || null,
+      normalMap: textures?.teakNormal || null,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: textures?.teakRoughness || null,
+      color: 0xc29e7a,
+      roughness: 0.68,
+      metalness: 0.06,
+    }),
   );
   const plankAltMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x472c1b, roughness: 0.58, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.teakWood || null,
+      normalMap: textures?.teakNormal || null,
+      color: 0x9e7754,
+      roughness: 0.62,
+      metalness: 0.06,
+    }),
   );
   const wallMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x261810, roughness: 0.72, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.plasterAlbedo || null,
+      normalMap: textures?.plasterNormal || null,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      color: 0x3b2418,
+      roughness: 0.72,
+      metalness: 0.08,
+    }),
   );
   const wainscotingMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x382115, roughness: 0.52, metalness: 0.14 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.mahogany || null,
+      normalMap: textures?.mahoganyNormal || null,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: textures?.mahoganyRoughness || null,
+      color: 0xffffff,
+      roughness: 0.52,
+      metalness: 0.12,
+    }),
   );
   const ceilingMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1a120d, roughness: 0.85, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({
+      normalMap: textures?.mahoganyNormal || null,
+      color: 0x1a120d,
+      roughness: 0.85,
+      metalness: 0.05,
+    }),
   );
   const brassMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.25, metalness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.22, metalness: 0.92 }),
   );
   const darkMetalMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.45, metalness: 0.78 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.stoneAlbedo || null,
+      normalMap: textures?.stoneNormal || null,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      color: 0x5c5c63,
+      roughness: 0.75,
+      metalness: 0.25,
+    }),
   );
   const rugMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x7f1d2e, roughness: 0.9, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.persianRug || null,
+      normalMap: textures?.rugNormal || null,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      color: 0xffffff,
+      roughness: 0.9,
+      metalness: 0.02,
+    }),
   );
   const rugBorderMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.75, metalness: 0.2 }),
+    new THREE.MeshStandardMaterial({ color: 0xd4a353, roughness: 0.72, metalness: 0.24 }),
   );
   const creamClothMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf1e6d0, roughness: 0.82, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({
+      map: textures?.worldMap || null,
+      color: 0xf1e6d0,
+      roughness: 0.78,
+      metalness: 0.04,
+    }),
   );
   const oceanGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -114,7 +171,13 @@ export function buildLobbyRoomWorld(initialTheme: LobbyTheme = 'royal_gold'): Lo
     }),
   );
   const velvetBlueMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1d3f6b, roughness: 0.72, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({
+      normalMap: textures?.leatherNormal || null,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      color: 0x1d3f6b,
+      roughness: 0.65,
+      metalness: 0.08,
+    }),
   );
   const bookColors = [0x991b1b, 0x1e3a8a, 0x14532d, 0x854d0e, 0x581c87];
 

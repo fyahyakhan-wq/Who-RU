@@ -1,4 +1,23 @@
-import type { GameSettings } from '../types/game';
+import type { GameSettings, MapId, WeatherMode } from '../types/game';
+
+type SurfaceKind = 'wood' | 'metal' | 'sand';
+type SampleKey =
+  | 'footstep_wood'
+  | 'footstep_metal'
+  | 'footstep_sand'
+  | 'ship_bell'
+  | 'ocean_hull_ambience'
+  | 'storm_ambience'
+  | 'sub_sonar_ambience';
+
+function resolveAudioAsset(relPath: string): string {
+  const base =
+    typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+      ? import.meta.env.BASE_URL
+      : '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}${relPath.replace(/^\/+/, '')}`;
+}
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -6,14 +25,19 @@ class SoundEngine {
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private ambientRunning = false;
+  private ambientKey: string | null = null;
   private ambientNodes: AudioNode[] = [];
   private settings: GameSettings | null = null;
+  private sampleCache = new Map<SampleKey, AudioBuffer>();
+  private loadingSamples = new Set<SampleKey>();
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     try {
       if (!this.ctx) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
@@ -32,6 +56,7 @@ class SoundEngine {
         this.masterGain.connect(limiter);
         limiter.connect(this.ctx.destination);
         this.applySettings();
+        this.preloadFoleySamples();
       }
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
@@ -39,6 +64,40 @@ class SoundEngine {
       return this.ctx;
     } catch {
       return null;
+    }
+  }
+
+  private preloadFoleySamples() {
+    const keys: SampleKey[] = [
+      'footstep_wood',
+      'footstep_metal',
+      'footstep_sand',
+      'ship_bell',
+      'ocean_hull_ambience',
+      'storm_ambience',
+      'sub_sonar_ambience',
+    ];
+    keys.forEach((k) => {
+      void this.loadSample(k);
+    });
+  }
+
+  private async loadSample(key: SampleKey): Promise<AudioBuffer | null> {
+    const cached = this.sampleCache.get(key);
+    if (cached) return cached;
+    if (!this.ctx || this.loadingSamples.has(key)) return null;
+    this.loadingSamples.add(key);
+    try {
+      const res = await fetch(resolveAudioAsset(`assets/audio/${key}.wav`));
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr);
+      this.sampleCache.set(key, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      this.loadingSamples.delete(key);
     }
   }
 
@@ -94,11 +153,27 @@ class SoundEngine {
     osc.stop(now + 0.08);
   }
 
+  public playFlashlightClick() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1450, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.03);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
   public playFuelPour() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
-    // Bubbling liquid glug + soft splash resonance
     const baseFreq = 185 + Math.random() * 140;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -114,17 +189,46 @@ class SoundEngine {
     osc.stop(now + 0.095);
   }
 
-  public playFootstep(onWood = true) {
+  public playFootstep(surface: SurfaceKind | boolean = 'wood', sprinting = false) {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
+
+    const kind: SurfaceKind =
+      typeof surface === 'boolean' ? (surface ? 'wood' : 'metal') : surface;
+    const sampleKey: SampleKey =
+      kind === 'metal'
+        ? 'footstep_metal'
+        : kind === 'sand'
+          ? 'footstep_sand'
+          : 'footstep_wood';
+
+    const buf = this.sampleCache.get(sampleKey);
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = (sprinting ? 1.06 : 0.96) + (Math.random() - 0.5) * 0.14;
+      const g = ctx.createGain();
+      g.gain.value = sprinting ? 0.34 : 0.24;
+      src.connect(g);
+      g.connect(this.sfxGain);
+      src.start();
+      return;
+    }
+
+    // Immediate zero-latency procedural fallback while WAV decodes
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = onWood ? 'triangle' : 'sine';
-    const baseFreq = onWood ? 115 + Math.random() * 25 : 175 + Math.random() * 35;
+    osc.type = kind === 'wood' ? 'triangle' : 'sine';
+    const baseFreq =
+      kind === 'metal'
+        ? 195 + Math.random() * 30
+        : kind === 'sand'
+          ? 85 + Math.random() * 20
+          : 115 + Math.random() * 25;
     osc.frequency.setValueAtTime(baseFreq, now);
     osc.frequency.exponentialRampToValueAtTime(45, now + 0.07);
-    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.setValueAtTime(0.085, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
     gain.connect(this.sfxGain);
@@ -136,7 +240,6 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
-    // Metallic shimmer + deep bass sting
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const gain1 = ctx.createGain();
@@ -170,6 +273,19 @@ class SoundEngine {
   public playShipBell() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
+
+    const bellBuf = this.sampleCache.get('ship_bell');
+    if (bellBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = bellBuf;
+      const g = ctx.createGain();
+      g.gain.value = 0.55;
+      src.connect(g);
+      g.connect(this.sfxGain);
+      src.start();
+      return;
+    }
+
     const now = ctx.currentTime;
     const partials = [587.33, 1174.66, 1760, 2489];
     partials.forEach((freq, i) => {
@@ -223,13 +339,40 @@ class SoundEngine {
     }
   }
 
-  public startOceanAmbience() {
-    if (this.ambientRunning) return;
+  public startOceanAmbience(mapId: MapId = 'sovereign', weatherMode: WeatherMode = 'clear') {
+    const targetSample: SampleKey =
+      mapId === 'submersible'
+        ? 'sub_sonar_ambience'
+        : weatherMode === 'storm' || weatherMode === 'rain'
+          ? 'storm_ambience'
+          : 'ocean_hull_ambience';
+
+    if (this.ambientRunning && this.ambientKey === targetSample) return;
+    if (this.ambientRunning) {
+      this.stopOceanAmbience();
+    }
+
     const ctx = this.ensureContext();
     if (!ctx || !this.musicGain) return;
 
     this.ambientRunning = true;
-    // Filtered pink-ish noise for ocean waves + low ship hull hum
+    this.ambientKey = targetSample;
+
+    const cached = this.sampleCache.get(targetSample);
+    if (cached) {
+      const src = ctx.createBufferSource();
+      src.buffer = cached;
+      src.loop = true;
+      const g = ctx.createGain();
+      g.gain.value = 0.26;
+      src.connect(g);
+      g.connect(this.musicGain);
+      src.start();
+      this.ambientNodes = [src, g];
+      return;
+    }
+
+    // Immediate procedural surf bed while high-res stereo WAV loads async
     const bufferSize = ctx.sampleRate * 3;
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -250,7 +393,6 @@ class SoundEngine {
     filter.type = 'lowpass';
     filter.frequency.value = 340;
 
-    // Slow LFO modulating ocean wave filter
     const lfo = ctx.createOscillator();
     lfo.frequency.value = 0.16;
     const lfoGain = ctx.createGain();
@@ -265,7 +407,6 @@ class SoundEngine {
     filter.connect(waveGain);
     waveGain.connect(this.musicGain);
 
-    // Subtle deep ship engine drone
     const drone = ctx.createOscillator();
     drone.type = 'sine';
     drone.frequency.value = 54;
@@ -279,10 +420,29 @@ class SoundEngine {
     drone.start();
 
     this.ambientNodes = [noise, lfo, drone, filter, lfoGain, waveGain, droneGain];
+
+    void this.loadSample(targetSample).then((loaded) => {
+      if (!loaded || !this.ambientRunning || this.ambientKey !== targetSample || !this.ctx || !this.musicGain) {
+        return;
+      }
+      this.stopOceanAmbience();
+      this.ambientRunning = true;
+      this.ambientKey = targetSample;
+      const src = this.ctx.createBufferSource();
+      src.buffer = loaded;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.26;
+      src.connect(g);
+      g.connect(this.musicGain);
+      src.start();
+      this.ambientNodes = [src, g];
+    });
   }
 
   public stopOceanAmbience() {
     this.ambientRunning = false;
+    this.ambientKey = null;
     this.ambientNodes.forEach((n) => {
       try {
         if ('stop' in n && typeof (n as AudioScheduledSourceNode).stop === 'function') {

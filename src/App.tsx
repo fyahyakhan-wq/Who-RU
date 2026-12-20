@@ -384,11 +384,14 @@ export default function App() {
   const botDifficultyRef = useRef<'casual' | 'smart' | 'ruthless'>('smart');
   const isMultiplayerRef = useRef(false);
   const triggerKnifeSwingRef = useRef<(() => void) | null>(null);
+  const toggleFlashlightRef = useRef<(() => void) | null>(null);
   const mobileMoveRef = useRef({ x: 0, y: 0, sprint: false });
 
   // Reactive HUD & UI States
   const [localPlayerId, setLocalPlayerId] = useState('local_0');
   const [hudTick, setHudTick] = useState(0);
+  const [staminaPct, setStaminaPct] = useState(100);
+  const [flashlightOn, setFlashlightOn] = useState(false);
   const [introPhase, setIntroPhase] = useState<1 | 2>(1);
   const [cinematicKillerSeat, setCinematicKillerSeat] = useState(4);
   const [sonarActiveUntil, setSonarActiveUntil] = useState(0);
@@ -418,6 +421,12 @@ export default function App() {
   const [activeWeather, setActiveWeather] = useState<WeatherMode>('clear');
   const [activeTimeOfDay, setActiveTimeOfDay] = useState<TimeOfDay>('day');
   const [activeGameMode, setActiveGameMode] = useState<GameMode>('classic');
+
+  useEffect(() => {
+    if (phase === 'intro_cinematic' || phase === 'playing') {
+      soundEngine.startOceanAmbience(selectedMapId, activeWeather);
+    }
+  }, [phase, selectedMapId, activeWeather]);
   const activeGameModeRef = useRef<GameMode>('classic');
   const activeAnonymousVotesRef = useRef(false);
   const matchHighlightsRef = useRef<MatchHighlight[]>([]);
@@ -2618,6 +2627,7 @@ export default function App() {
         onCycleJukebox={handleCycleJukebox}
         onPointerLockChange={setPointerLocked}
         triggerKnifeSwingRef={triggerKnifeSwingRef}
+        toggleFlashlightRef={toggleFlashlightRef}
         mobileMoveRef={mobileMoveRef}
         activeTaskType={phase === 'playing' && activeTask ? activeTask.type : null}
         lobbyPlayersRef={lobbyPlayersRef}
@@ -2626,6 +2636,10 @@ export default function App() {
           if (phase === 'lobby' && lobbyCode) {
             safeSendWs({ type: 'player:move', x, y: 0, z, yaw, speed });
           }
+        }}
+        onMovementTelemetry={(nextStamina, nextFlashlight) => {
+          setStaminaPct(nextStamina);
+          setFlashlightOn(nextFlashlight);
         }}
         moveSpeedMult={customRules.moveSpeed}
       />
@@ -2890,6 +2904,9 @@ export default function App() {
           );
           window.setTimeout(() => setForensicToast(null), 2500);
         }}
+        staminaPct={staminaPct}
+        flashlightOn={flashlightOn}
+        onToggleFlashlight={() => toggleFlashlightRef.current?.()}
       />
 
       {/* Interactive Task Mini-Game Modal */}
