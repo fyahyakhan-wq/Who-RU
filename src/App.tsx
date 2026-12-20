@@ -69,6 +69,7 @@ import {
   type MetaHubTab,
 } from './components/MetaPanels';
 import { ExpansionHubModal, type ExpansionHubTab } from './components/ExpansionHubModal';
+import { BugReportModal } from './components/BugReportModal';
 import {
   generateSeedCode,
   isDoubleXpWeekend,
@@ -101,7 +102,7 @@ import {
 } from './engine/metaSystems';
 import { voiceChat } from './engine/voiceChat';
 import { globalOnlineClient } from './engine/globalOnlineClient';
-import { TRANSLATIONS } from './i18n/translations';
+import { TRANSLATIONS, isValidLanguage } from './i18n/translations';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   auth,
@@ -161,7 +162,12 @@ function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      language: isValidLanguage(parsed.language) ? parsed.language : 'en',
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -173,6 +179,7 @@ const BOT_VISORS: VisorId[] = ['standard', 'standard', 'eyepatch', 'gold_shades'
 export default function App() {
   const [phase, setPhase] = useState<ScreenPhase>('splash');
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const [bugReportOpen, setBugReportOpen] = useState(false);
   const [profile, setProfile] = useState<PlayerProfile>(loadPlayerProfile);
   const profileRef = useRef<PlayerProfile>(profile);
   const [selectedMapId, setSelectedMapId] = useState<MapId>('sovereign');
@@ -2736,6 +2743,7 @@ export default function App() {
           hasDailyReward={canClaimDailyReward(meta)}
           onOpenExpansionHub={setExpansionTab}
           friendBadgeCount={social.requests.filter((r) => r.direction === 'incoming').length}
+          onOpenBugReport={() => setBugReportOpen(true)}
         />
       )}
 
@@ -2907,6 +2915,10 @@ export default function App() {
         staminaPct={staminaPct}
         flashlightOn={flashlightOn}
         onToggleFlashlight={() => toggleFlashlightRef.current?.()}
+        onOpenBugReport={() => {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setBugReportOpen(true);
+        }}
       />
 
       {/* Interactive Task Mini-Game Modal */}
@@ -3185,6 +3197,16 @@ export default function App() {
           {forensicToast}
         </div>
       )}
+
+      <BugReportModal
+        open={bugReportOpen}
+        onClose={() => setBugReportOpen(false)}
+        language={settings.language}
+        playerName={settings.playerName}
+        userEmail={authUser?.email}
+        phase={phase}
+        mapId={selectedMapId}
+      />
     </div>
   );
 }

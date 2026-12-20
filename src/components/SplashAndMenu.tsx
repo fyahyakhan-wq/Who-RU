@@ -4,6 +4,7 @@ import {
   Anchor,
   Award,
   Bot,
+  Bug,
   Check,
   Cloud,
   Coins,
@@ -48,7 +49,7 @@ import type {
   VisorId,
 } from '../types/game';
 import { ROLES } from '../types/game';
-import { useT } from '../i18n/translations';
+import { LANGUAGE_OPTIONS, useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { formatBytesToMb, useUpdateChecker } from '../hooks/useUpdateChecker';
 import {
@@ -158,6 +159,7 @@ interface SplashAndMenuProps {
   // v1.4.5 Expansion Hub props
   onOpenExpansionHub?: (tab: ExpansionHubTab) => void;
   friendBadgeCount?: number;
+  onOpenBugReport?: () => void;
 }
 
 export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
@@ -229,6 +231,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   hasDailyReward,
   onOpenExpansionHub,
   friendBadgeCount = 0,
+  onOpenBugReport,
 }) => {
   const t = useT(settings.language);
   const updater = useUpdateChecker();
@@ -601,6 +604,22 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   {t.options}
                 </span>
               </button>
+
+              {onOpenBugReport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clickSfx();
+                    onOpenBugReport();
+                  }}
+                  className="flex items-center justify-between px-3 py-2 sm:py-3 border-b border-white/15 text-amber-200 font-semibold text-sm sm:text-base hover:text-[#d4a353] hover:border-[#d4a353] hover:translate-x-1 transition-all whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
+                >
+                  <span className="flex items-center gap-3">
+                    <Bug className="w-4 h-4 sm:w-5 sm:h-5 text-[#d4a353]" />
+                    {t.reportBug}
+                  </span>
+                </button>
+              )}
 
               <button
                 onClick={() => {
@@ -2459,17 +2478,32 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
 
         {phase === 'options' && (
           <div className="bg-[#0c1320]/95 border border-white/12 rounded-xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6 max-h-[92dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 sm:pb-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3 sm:pb-4 gap-2">
               <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f4efe6]">{t.optionsTitle}</h2>
-              <button
-                onClick={() => {
-                  clickSfx();
-                  onNavigate('menu');
-                }}
-                className="text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-md border border-white/10"
-              >
-                {t.back}
-              </button>
+              <div className="flex items-center gap-2">
+                {onOpenBugReport && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      onOpenBugReport();
+                    }}
+                    className="text-xs font-semibold text-amber-200 hover:text-white px-3 py-1.5 rounded-md border border-[#d4a353]/40 bg-[#070b12] inline-flex items-center gap-1.5"
+                  >
+                    <Bug className="w-3.5 h-3.5 text-[#d4a353]" />
+                    {t.reportBug}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    clickSfx();
+                    onNavigate('menu');
+                  }}
+                  className="text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-md border border-white/10"
+                >
+                  {t.back}
+                </button>
+              </div>
             </div>
 
             {/* Segmented Option Tabs: Language | Display | Sound | Updates */}
@@ -2533,35 +2567,27 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
             </div>
 
             {optTab === 'language' && (
-              <div className="space-y-4">
+              <div className="space-y-3">
                 <p className="text-xs font-medium text-slate-300">{t.languageLabel}</p>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    onClick={() => {
-                      clickSfx();
-                      onUpdateSettings({ language: 'en' });
-                    }}
-                    className={`py-4 px-4 rounded-lg border text-sm font-semibold transition-colors ${
-                      settings.language === 'en'
-                        ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
-                        : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {t.english}
-                  </button>
-                  <button
-                    onClick={() => {
-                      clickSfx();
-                      onUpdateSettings({ language: 'ur' });
-                    }}
-                    className={`py-4 px-4 rounded-lg border text-sm font-semibold transition-colors ${
-                      settings.language === 'ur'
-                        ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
-                        : 'bg-[#070b12] border-white/10 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {t.romanUrdu}
-                  </button>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[300px] overflow-y-auto pr-1">
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => {
+                        clickSfx();
+                        onUpdateSettings({ language: opt.code });
+                      }}
+                      className={`py-2.5 px-3 rounded-lg border text-left transition-colors ${
+                        settings.language === opt.code
+                          ? 'bg-[#d4a353]/20 border-[#d4a353] text-white'
+                          : 'bg-[#070b12] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                      }`}
+                    >
+                      <div className="text-xs font-bold truncate">{opt.nativeName}</div>
+                      <div className="text-[10px] text-slate-400 truncate">{opt.englishName}</div>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

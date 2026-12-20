@@ -37,7 +37,7 @@ export class ErrorBoundary extends React.Component<
               {this.state.message}
             </p>
             <p className="text-[11px] text-slate-400">
-              Aapka game progress aur coins safe hain — reload kar ke wapas khel sakte hain.
+              Your game progress and coins are safely saved — reload to continue playing.
             </p>
             <div className="flex items-center justify-center gap-2.5 pt-1">
               <button

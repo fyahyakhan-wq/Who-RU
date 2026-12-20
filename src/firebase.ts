@@ -161,7 +161,7 @@ export async function signInWithGoogleForBridge(): Promise<{
 }
 
 export const FULL_EXE_REQUIRED_ERROR =
-  'Google Sign-In ke liye ek dafa in-game auto update chahiye. Neeche "Update Now" dabayein — game khud update aur restart ho jayega (browser se download nahi karna padega).';
+  'A one-time in-game update is required for Google Sign-In. Click "Update Now" below and the game will update and restart automatically.';
 
 export function isRunningOutdatedElectronShell(): boolean {
   if (typeof window === 'undefined') return false;

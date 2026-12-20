@@ -293,7 +293,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.2.2', build: 522 });
+      res.json({ version: '5.2.3', build: 523 });
     }
   });
 
@@ -418,7 +418,122 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 522 });
+    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 523 });
+  });
+
+  const BUG_REPORT_TARGET_EMAIL = 'fyahyakhan@gmail.com';
+  let lastBugReportTimes: number[] = [];
+
+  app.post('/api/report-bug', async (req, res) => {
+    const now = Date.now();
+    lastBugReportTimes = lastBugReportTimes.filter((ts) => now - ts < 60_000);
+    if (lastBugReportTimes.length >= 6) {
+      res.status(429).json({ error: 'Too many bug reports submitted recently. Please wait 1 minute.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const category = String(body.category || 'Other').trim().slice(0, 60);
+    const summary = String(body.summary || '').trim().slice(0, 140);
+    const details = String(body.details || '').trim().slice(0, 2500);
+    const reporterEmail = String(body.reporterEmail || '').trim().slice(0, 120);
+    const playerName = String(body.playerName || 'Captain').trim().slice(0, 32);
+    const platform = String(body.platform || 'Unknown').trim().slice(0, 64);
+    const version = String(body.version || 'v5.2.3').trim().slice(0, 32);
+    const language = String(body.language || 'en').trim().slice(0, 16);
+    const phase = String(body.phase || 'menu').trim().slice(0, 32);
+    const diagnostics = String(body.diagnostics || `${version} | ${platform} | ${phase}`).trim().slice(0, 300);
+
+    if (!summary || !details) {
+      res.status(400).json({ error: 'Summary and description are required.' });
+      return;
+    }
+    lastBugReportTimes.push(now);
+
+    const subject = `[WHO RU ${version}] [${category}] ${summary}`;
+    const textBody = [
+      `Category: ${category}`,
+      `Player: ${playerName}${reporterEmail ? ` (${reporterEmail})` : ''}`,
+      `Summary: ${summary}`,
+      '',
+      details,
+      '',
+      `Diagnostics: ${diagnostics} | Lang: ${language}`,
+    ].join('\n');
+
+    try {
+      const resendKey = process.env.RESEND_API_KEY;
+      if (resendKey) {
+        const resendRes = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${resendKey}`,
+          },
+          body: JSON.stringify({
+            from: process.env.RESEND_FROM_EMAIL || 'Who RU Bug Reporter <onboarding@resend.dev>',
+            to: [BUG_REPORT_TARGET_EMAIL],
+            subject,
+            text: textBody,
+            ...(reporterEmail.includes('@') ? { reply_to: reporterEmail } : {}),
+          }),
+        });
+        if (resendRes.ok) {
+          res.json({ ok: true, delivered: true, recipient: BUG_REPORT_TARGET_EMAIL });
+          return;
+        }
+      }
+
+      const fsRes = await fetch(`https://formsubmit.co/ajax/${BUG_REPORT_TARGET_EMAIL}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: 'https://who-ru.ai.studio',
+          Referer: 'https://who-ru.ai.studio/',
+          'User-Agent': 'WhoRU-BugReporter/5.2.3',
+        },
+        body: JSON.stringify({
+          _subject: subject,
+          _template: 'table',
+          _captcha: 'false',
+          ...(reporterEmail.includes('@') ? { _replyto: reporterEmail } : {}),
+          category,
+          summary,
+          details,
+          reporter: reporterEmail ? `${playerName} <${reporterEmail}>` : playerName,
+          version,
+          platform,
+          screen: phase,
+          language,
+          diagnostics,
+        }),
+      });
+
+      const fsJson = (await fsRes.json().catch(() => ({}))) as {
+        success?: boolean | string;
+        message?: string;
+      };
+      if (!fsRes.ok || fsJson.success === false || fsJson.success === 'false') {
+        res.status(502).json({
+          error: fsJson.message || `Email relay returned HTTP ${fsRes.status}`,
+        });
+        return;
+      }
+
+      const activationRequired = /activate|activation/i.test(String(fsJson.message || ''));
+      res.json({
+        ok: true,
+        delivered: true,
+        recipient: BUG_REPORT_TARGET_EMAIL,
+        activationRequired,
+        message: fsJson.message || 'Sent',
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Bug report delivery failed',
+      });
+    }
   });
 
   app.get('/api/update-download', async (req, res) => {

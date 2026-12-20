@@ -1,4 +1,20 @@
-export type Language = 'en' | 'ur';
+export type Language =
+  | 'en'
+  | 'ur'
+  | 'hi'
+  | 'ar'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'pt'
+  | 'ru'
+  | 'zh'
+  | 'ja'
+  | 'ko'
+  | 'tr'
+  | 'id'
+  | 'it'
+  | 'bn';
 
 export type ScreenPhase =
   | 'splash'

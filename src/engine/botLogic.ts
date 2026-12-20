@@ -1,4 +1,4 @@
-import type { DeadBody, MapId, PlayerState, RoleId, ShipTask } from '../types/game';
+import type { DeadBody, Language, MapId, PlayerState, RoleId, ShipTask } from '../types/game';
 import { getMapDefinition, getRoomAt } from './shipLayout';
 
 export interface PlayerSighting {
@@ -218,8 +218,8 @@ export function createInitialBotBrains(
       brains.set(p.id, {
         targetWpId: startWp.id,
         prevWpId: startWp.id,
-        pauseTimer: 0.4 + Math.random() * 1.1,
-        taskTimer: 2.5 + Math.random() * 3.0,
+        pauseTimer: 0.6 + Math.random() * 1.4,
+        taskTimer: 16 + idx * 3 + Math.random() * 12,
         fleeSteps: 0,
         sabotageCooldown: 24 + Math.random() * 16,
         detectiveCooldown: 14 + Math.random() * 8,
@@ -310,6 +310,7 @@ export function stepBots(
     const brain = brains.get(bot.id);
     if (!brain) continue;
     brain.matchClock += dt;
+    if (brain.taskTimer > 0) brain.taskTimer = Math.max(0, brain.taskTimer - dt);
     if (brain.sabotageCooldown > 0) brain.sabotageCooldown = Math.max(0, brain.sabotageCooldown - dt);
     if (brain.detectiveCooldown > 0) brain.detectiveCooldown = Math.max(0, brain.detectiveCooldown - dt);
 
@@ -511,8 +512,8 @@ export function stepBots(
       }
     }
 
-    // Pick a real assigned uncompleted task for crewmate bots
-    if (!activeGoalPos && bot.team === 'crewmate' && bot.role !== 'jester') {
+    // Pick a real assigned uncompleted task for crewmate bots (only after inter-task cooldown expires)
+    if (!activeGoalPos && bot.team === 'crewmate' && bot.role !== 'jester' && brain.taskTimer <= 0) {
       const myIds = bot.assignedTaskIds && bot.assignedTaskIds.length > 0
         ? new Set(bot.assignedTaskIds)
         : null;
@@ -545,7 +546,12 @@ export function stepBots(
         const tk = tasks.find((t) => t.id === activeGoalPos!.id && !t.completed);
         if (tk) {
           brain.activeTaskId = undefined;
-          brain.taskTimer = 8 + Math.random() * 6;
+          brain.taskTimer =
+            difficulty === 'casual'
+              ? 28 + Math.random() * 18
+              : difficulty === 'smart'
+                ? 23 + Math.random() * 15
+                : 18 + Math.random() * 12;
           events.push({ type: 'task', actorId: bot.id, taskId: tk.id });
         }
       }
@@ -563,7 +569,7 @@ export function stepBots(
           events.push({ type: 'fix_sabotage', actorId: bot.id, fixId: activeGoalPos.id });
           return events;
         }
-        brain.pauseTimer = difficulty === 'casual' ? 4.2 : 3.2;
+        brain.pauseTimer = difficulty === 'casual' ? 12.5 : difficulty === 'smart' ? 10.5 : 8.5;
         continue;
       }
       const moveDist = Math.min(dist, speedBase * dt);
@@ -621,7 +627,7 @@ export function generateBotMeetingStatement(
   bot: PlayerState,
   players: PlayerState[],
   bodies: DeadBody[],
-  lang: 'en' | 'ur',
+  lang: Language,
   mapId: MapId = 'sovereign',
   brain?: BotBrainState,
   callerId?: string,
@@ -781,7 +787,7 @@ export function generateBotMeetingChat(
   bot: PlayerState,
   players: PlayerState[],
   bodies: DeadBody[],
-  lang: 'en' | 'ur',
+  lang: Language,
   mapId: MapId = 'sovereign',
   brain?: BotBrainState,
 ): string {

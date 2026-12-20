@@ -235,7 +235,7 @@ export function GoogleAuthBridgeView() {
                 {isUnauthorizedDomain && (
                   <div className="pt-1 border-t border-rose-400/25 space-y-2 text-[11px] text-amber-200">
                     <p>
-                      Firebase Console mein ek dafa <strong>localhost</strong> add karein (Authentication → Settings → Authorized domains → Add domain → <strong>localhost</strong>), ya game mein Email/Password use karein:
+                      Add <strong>localhost</strong> once in Firebase Console (Authentication → Settings → Authorized domains → Add domain → <strong>localhost</strong>), or use Email &amp; Password inside the game:
                     </p>
                     <a
                       href={firebaseAuthSettingsUrl}

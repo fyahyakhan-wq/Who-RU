@@ -1,5 +1,5 @@
-export const APP_VERSION = '5.2.2';
-export const APP_BUILD = 522;
+export const APP_VERSION = '5.2.3';
+export const APP_BUILD = 523;
 export const DEFAULT_UPDATE_FEED_URL =
   'https://raw.githubusercontent.com/fyahyakhan-wq/Who-RU/main/public/version.json';
 export const GITHUB_LATEST_RELEASE_API =

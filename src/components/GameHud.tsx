@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Bell,
+  Bug,
   Camera,
   Compass,
   Crosshair,
@@ -96,6 +97,7 @@ interface GameHudProps {
   staminaPct?: number;
   flashlightOn?: boolean;
   onToggleFlashlight?: () => void;
+  onOpenBugReport?: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -150,6 +152,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   staminaPct = 100,
   flashlightOn = false,
   onToggleFlashlight,
+  onOpenBugReport,
 }) => {
   const [emoteOpen, setEmoteOpen] = useState(false);
   const t = useT(language);
@@ -988,6 +991,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <Settings className="w-4 h-4 text-[#d4a353]" />
                 {language === 'ur' ? 'Options / Settings' : 'Options & Controls'}
               </button>
+              {onOpenBugReport && (
+                <button
+                  type="button"
+                  onClick={onOpenBugReport}
+                  className="w-full py-2.5 px-4 bg-[#141e30] border border-[#d4a353]/35 text-amber-200 font-semibold rounded-lg hover:border-[#d4a353] text-sm flex items-center justify-center gap-2"
+                >
+                  <Bug className="w-4 h-4 text-[#d4a353]" />
+                  {t.reportBug}
+                </button>
+              )}
               <button
                 onClick={onReturnToMenu}
                 className="w-full py-2.5 px-4 bg-[#141e30] border border-white/15 text-amber-200 font-semibold rounded-lg hover:border-amber-400 text-sm"

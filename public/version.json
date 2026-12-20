@@ -1,8 +1,8 @@
 {
-  "version": "5.2.2",
-  "build": 522,
+  "version": "5.2.3",
+  "build": 523,
   "releasedAt": "2026-12-20",
-  "notesEn": "v5.2.2 Google Sign-In Authorized Domain Fix: Added automatic Cloud Run/AI Studio Google sign-in relay for desktop EXE + 1-click Firebase Authorized Domains helper (changed-files-only delta update < 1 MB).",
-  "notesUr": "v5.2.2 Google Sign-In Fix: Desktop EXE Google login ke liye Cloud Run relay aur 1-click Firebase Authorized Domains button add ho gaya hai (sirf chhoti badli hui files < 1 MB download hongi).",
+  "notesEn": "v5.2.3 Gameplay & Global Languages Update: Added in-game Bug Report sent directly to developer Gmail, slowed down Singleplayer AI bot task pacing for fairer Imposter hunts, added 16 world languages, and set clean English defaults everywhere.",
+  "notesUr": "v5.2.3 Nayi Update: Game mein sidha developer ke Gmail par Bug Report bhejne ka option, Singleplayer bots ki task speed slow (taake Imposter asani se khel sake), 16 global languages, aur har jagah English default shamil ki gayi hai.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }
