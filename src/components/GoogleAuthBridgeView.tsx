@@ -60,6 +60,21 @@ export function GoogleAuthBridgeView() {
   );
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+      }
+      if ('caches' in window) {
+        void caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+          .catch(() => {});
+      }
+    }
+
     if (!bridgeState) {
       setStatus('error');
       setMessage('Missing or expired sign-in session. Click Sign In inside Who RU again.');

@@ -293,7 +293,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.1.5', build: 515 });
+      res.json({ version: '5.1.6', build: 516 });
     }
   });
 
@@ -417,7 +417,8 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, rooms: rooms.size });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 516 });
   });
 
   app.get('/api/update-download', async (req, res) => {
@@ -864,11 +865,17 @@ async function startServer() {
   } else {
     app.use((req, res, next) => {
       const ua = String(req.headers['user-agent'] || '');
-      if (/Electron/i.test(ua)) {
+      const host = String(req.headers.host || '').toLowerCase();
+      const isLoopbackHost =
+        host.startsWith('localhost:') ||
+        host === 'localhost' ||
+        host.startsWith('127.0.0.1:') ||
+        host === '127.0.0.1';
+      if (/Electron/i.test(ua) || isLoopbackHost) {
         if (req.path === '/registerSW.js') {
           res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-          res.send('// Service worker disabled inside Electron desktop app\n');
+          res.send('// Service worker disabled on desktop loopback host\n');
           return;
         }
         if (req.path === '/sw.js') {
@@ -881,22 +888,36 @@ async function startServer() {
         }
       }
       const otaDir = getActiveOtaDistDir();
-      if (!otaDir) return next();
       const rel = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
       if (rel.startsWith('api/')) return next();
-      const candidate = path.resolve(otaDir, rel);
-      if (!candidate.startsWith(path.resolve(otaDir))) return next();
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      if (otaDir) {
+        const candidate = path.resolve(otaDir, rel);
         if (
-          rel === 'index.html' ||
-          rel === 'patch-manifest.json' ||
-          rel === 'version.json' ||
-          rel === 'sw.js' ||
-          rel === 'ota-hook.js'
+          candidate.startsWith(path.resolve(otaDir)) &&
+          fs.existsSync(candidate) &&
+          fs.statSync(candidate).isFile()
         ) {
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          if (
+            rel === 'index.html' ||
+            rel === 'patch-manifest.json' ||
+            rel === 'version.json' ||
+            rel === 'sw.js' ||
+            rel === 'ota-hook.js'
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+          res.sendFile(candidate);
+          return;
         }
-        res.sendFile(candidate);
+      }
+      // Always serve fresh index.html (never cached) for root or ?authBridge=1
+      if (rel === 'index.html' || req.query.authBridge === '1') {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        const targetIndex =
+          otaDir && fs.existsSync(path.join(otaDir, 'index.html'))
+            ? path.join(otaDir, 'index.html')
+            : path.join(distPath, 'index.html');
+        res.sendFile(targetIndex);
         return;
       }
       next();

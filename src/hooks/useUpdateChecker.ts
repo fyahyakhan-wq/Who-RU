@@ -79,6 +79,7 @@ interface ElectronUpdaterBridge {
     rawBaseUrl: string,
   ) => Promise<{ ok: boolean; changedCount: number; deltaBytes: number }>;
   downloadAndInstallUpdate: (url: string) => Promise<{ ok: boolean }>;
+  openExternal?: (url: string) => Promise<{ ok: boolean }>;
   onUpdateProgress: (
     cb: (payload: {
       phase?: 'downloading' | 'installing' | 'done' | 'error';
@@ -399,6 +400,13 @@ export function useUpdateChecker() {
   const [swWaiting, setSwWaiting] = useState(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress>(INITIAL_PROGRESS);
+  const [requiresFullExeUpdate, setRequiresFullExeUpdate] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const bridge = getElectronBridge();
+    const isElectron =
+      Boolean(bridge?.isElectron) || /Electron/i.test(window.navigator?.userAgent || '');
+    return isElectron && typeof bridge?.openExternal !== 'function';
+  });
 
   // Purge stale OTA cache if a newly installed binary (APK/EXE/Web) already equals or exceeds cached OTA build
   useEffect(() => {
@@ -519,9 +527,27 @@ export function useUpdateChecker() {
       const isNewer =
         compareSemver(best.version, APP_VERSION) > 0 || best.build > APP_BUILD;
 
-      // Inspect changed-files-only delta size when an update is available
-      if (isNewer) {
-        const electronBridge = getElectronBridge();
+      // Detect outdated Electron native EXE binary (preload.cjs / main.cjs / server.mjs)
+      // because OTA delta patches can only update dist/, not the browser Google Sign-In bridge.
+      const electronBridge = getElectronBridge();
+      const isElectronEnv =
+        Boolean(electronBridge?.isElectron) ||
+        (typeof window !== 'undefined' && /Electron/i.test(window.navigator?.userAgent || ''));
+      let shellOutdated = false;
+      if (isElectronEnv) {
+        if (typeof electronBridge?.openExternal !== 'function') {
+          shellOutdated = true;
+        } else {
+          const health = await fetchJsonNoStore<{ ok?: boolean; authBridge?: boolean }>('/api/health');
+          if (!health || health.authBridge !== true) {
+            shellOutdated = true;
+          }
+        }
+      }
+      setRequiresFullExeUpdate(shellOutdated);
+
+      // Inspect changed-files-only delta size when an update is available and shell is current
+      if (isNewer && !shellOutdated) {
         if (electronBridge?.inspectDeltaUpdate) {
           let gotDelta = false;
           for (const manifestUrl of [OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]) {
@@ -593,7 +619,7 @@ export function useUpdateChecker() {
         downloadUrl: best.downloadUrl || GITHUB_DOWNLOADS_URL,
       });
 
-      if (isNewer || foundWaitingSw) {
+      if (isNewer || foundWaitingSw || (shellOutdated && Boolean(best.directBinaryUrl))) {
         setStatus('available');
         return true;
       }
@@ -683,9 +709,34 @@ export function useUpdateChecker() {
     const electronBridge = getElectronBridge();
     const binaryUrl = remoteInfo?.directBinaryUrl;
 
-    // 1. Electron Windows EXE: download ONLY changed files via SHA-256 delta plan and hot-reload!
+    // 1. Electron Windows EXE:
+    // If native shell (preload/main/server.mjs) is outdated (missing Browser Google Sign-In bridge),
+    // install the full Setup EXE instead of an OTA delta patch so Google Sign-In is genuinely fixed.
     if (electronBridge) {
-      if (electronBridge.applyDeltaUpdate) {
+      if (requiresFullExeUpdate && binaryUrl) {
+        setDownloadProgress({
+          active: true,
+          phase: 'downloading',
+          downloadedBytes: 0,
+          totalBytes: remoteInfo?.fileSizeBytes || 0,
+          percent: 0,
+        });
+        try {
+          await electronBridge.downloadAndInstallUpdate(binaryUrl);
+          return;
+        } catch (err) {
+          setDownloadProgress({
+            active: false,
+            phase: 'error',
+            downloadedBytes: 0,
+            totalBytes: remoteInfo?.fileSizeBytes || 0,
+            percent: 0,
+            errorMsg: err instanceof Error ? err.message : 'Download failed',
+          });
+          return;
+        }
+      }
+      if (electronBridge.applyDeltaUpdate && !requiresFullExeUpdate) {
         setDownloadProgress({
           active: true,
           phase: 'downloading',
@@ -963,6 +1014,51 @@ export function useUpdateChecker() {
     }
 
     window.location.reload();
+  }, [downloadProgress.active, remoteInfo, requiresFullExeUpdate]);
+
+  const installFullExeUpdate = useCallback(async () => {
+    if (downloadProgress.active) return;
+    const electronBridge = getElectronBridge();
+    if (!electronBridge) return;
+    let url = remoteInfo?.directBinaryUrl || '';
+    let sizeBytes = remoteInfo?.fileSizeBytes || 0;
+    if (!url) {
+      const rel = await fetchLatestGitHubRelease().catch(() => null);
+      if (rel?.directBinaryUrl) {
+        url = rel.directBinaryUrl;
+        sizeBytes = rel.fileSizeBytes || 0;
+      }
+    }
+    if (!url) {
+      setDownloadProgress({
+        active: false,
+        phase: 'error',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        errorMsg: 'Could not find the latest Setup EXE on GitHub Releases.',
+      });
+      return;
+    }
+    setDownloadProgress({
+      active: true,
+      phase: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: sizeBytes,
+      percent: 0,
+    });
+    try {
+      await electronBridge.downloadAndInstallUpdate(url);
+    } catch (err) {
+      setDownloadProgress({
+        active: false,
+        phase: 'error',
+        downloadedBytes: 0,
+        totalBytes: sizeBytes,
+        percent: 0,
+        errorMsg: err instanceof Error ? err.message : 'Download failed',
+      });
+    }
   }, [downloadProgress.active, remoteInfo]);
 
   return {
@@ -970,6 +1066,7 @@ export function useUpdateChecker() {
     currentBuild: APP_BUILD,
     isOnline,
     isPackagedApp: isPackagedDesktopOrMobileApp(),
+    requiresFullExeUpdate,
     status,
     remoteInfo,
     swWaiting,
@@ -977,5 +1074,6 @@ export function useUpdateChecker() {
     downloadProgress,
     checkForUpdates,
     applyUpdate,
+    installFullExeUpdate,
   };
 }

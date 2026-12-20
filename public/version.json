@@ -1,8 +1,8 @@
 {
-  "version": "5.1.5",
-  "build": 515,
-  "releasedAt": "2026-12-19",
-  "notesEn": "v5.1.5 Browser Google Sign-In Bridge: Clicking Sign In (Google) inside the Windows EXE now opens your real default browser (Chrome/Edge) via a secure localhost Firebase bridge — zero popup blocks, zero Electron blocks, and zero OAuth invalid_request errors. Once signed in, the EXE automatically connects and syncs your profile.",
-  "notesUr": "v5.1.5 Browser Google Sign-In Bridge: Windows EXE mein Google Sign-In ab seedha aap ke asli browser (Chrome/Edge) mein secure localhost Firebase bridge ke zariye khulta hai — na popup block hoga, na hi OAuth 'request is invalid' error aayega. Browser mein login karte hi game khud connect aur sync ho jayega.",
+  "version": "5.1.6",
+  "build": 516,
+  "releasedAt": "2026-12-20",
+  "notesEn": "v5.1.6 Google Sign-In Full EXE Detection & Localhost Cache Fix: Fixes the issue where small in-app OTA patches updated the menu to v5.1.5 without updating the Windows EXE native bridge. Older EXEs now automatically show an 'Install Full Setup EXE' button, and localhost Chrome/Edge auth disables stale Service Worker caching.",
+  "notesUr": "v5.1.6 Google Sign-In Full EXE Detection & Localhost Fix: Chhota in-app update (OTA) sirf menu ko v5.1.5 karta tha aur purani EXE ka native Google bridge update nahi hota tha. Ab purani EXE khud 'Install Full Setup EXE' button dikhayegi aur browser Google Sign-In bina cache/popup error ke kaam karega.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

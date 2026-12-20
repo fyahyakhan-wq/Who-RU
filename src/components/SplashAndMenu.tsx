@@ -444,13 +444,19 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   <div className="min-w-0">
                     <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
                       <Download className="w-4 h-4 text-emerald-400 shrink-0" />
-                      {t.updateAvailable}
+                      {updater.requiresFullExeUpdate
+                        ? settings.language === 'ur'
+                          ? 'Full EXE Update Zaroori (Google Sign-In Fix)'
+                          : 'Full EXE Update Required (Google Sign-In Fix)'
+                        : t.updateAvailable}
                       {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
                     </span>
                     {updater.remoteInfo?.fileSizeBytes !== undefined ? (
                       <span className="block text-[11px] text-emerald-300/80 font-mono-tabular pl-6">
                         {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
-                        {updater.remoteInfo.isDeltaPatch && updater.remoteInfo.changedFilesCount !== undefined
+                        {!updater.requiresFullExeUpdate &&
+                        updater.remoteInfo.isDeltaPatch &&
+                        updater.remoteInfo.changedFilesCount !== undefined
                           ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
                           : ''}
                       </span>
@@ -461,11 +467,21 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     disabled={updater.downloadProgress.active}
                     onClick={() => {
                       clickSfx();
-                      void updater.applyUpdate();
+                      if (updater.requiresFullExeUpdate) {
+                        void updater.installFullExeUpdate();
+                      } else {
+                        void updater.applyUpdate();
+                      }
                     }}
                     className="px-3 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
-                    {updater.downloadProgress.active ? `${updater.downloadProgress.percent}%` : t.updateNow}
+                    {updater.downloadProgress.active
+                      ? `${updater.downloadProgress.percent}%`
+                      : updater.requiresFullExeUpdate
+                        ? settings.language === 'ur'
+                          ? 'Full EXE Install'
+                          : 'Install EXE'
+                        : t.updateNow}
                   </button>
                 </div>
 
@@ -902,9 +918,27 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 </div>
               )}
               {authError && (
-                <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/35 rounded-lg p-2.5">
-                  {authError}
-                </p>
+                <div className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/35 rounded-lg p-2.5 space-y-2">
+                  <p>{authError}</p>
+                  {updater.requiresFullExeUpdate && (
+                    <button
+                      type="button"
+                      disabled={updater.downloadProgress.active}
+                      onClick={() => {
+                        clickSfx();
+                        void updater.installFullExeUpdate();
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-[#d4a353] hover:bg-[#e5b86b] disabled:opacity-60 text-[#070b12] font-bold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {updater.downloadProgress.active
+                        ? `Downloading Setup EXE... ${updater.downloadProgress.percent}%`
+                        : settings.language === 'ur'
+                          ? 'Full Setup EXE Download & Install Karein'
+                          : 'Install Full Setup EXE'}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -2917,13 +2951,19 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="space-y-0.5">
                         <span className="block text-xs font-bold text-emerald-200">
-                          {t.updateAvailable}
+                          {updater.requiresFullExeUpdate
+                            ? settings.language === 'ur'
+                              ? 'Full EXE Update Zaroori Hai (Google Sign-In Fix)'
+                              : 'Full EXE Update Required (Google Sign-In Fix)'
+                            : t.updateAvailable}
                           {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
                         </span>
                         {updater.remoteInfo?.fileSizeBytes !== undefined ? (
                           <span className="block text-[11px] text-emerald-300/85 font-mono-tabular">
                             {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
-                            {updater.remoteInfo.isDeltaPatch && updater.remoteInfo.changedFilesCount !== undefined
+                            {!updater.requiresFullExeUpdate &&
+                            updater.remoteInfo.isDeltaPatch &&
+                            updater.remoteInfo.changedFilesCount !== undefined
                               ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
                               : ''}
                           </span>
@@ -2934,13 +2974,21 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         disabled={updater.downloadProgress.active}
                         onClick={() => {
                           clickSfx();
-                          void updater.applyUpdate();
+                          if (updater.requiresFullExeUpdate) {
+                            void updater.installFullExeUpdate();
+                          } else {
+                            void updater.applyUpdate();
+                          }
                         }}
                         className="px-3.5 py-1.5 bg-emerald-400 text-[#070b12] text-xs font-bold rounded-md hover:bg-emerald-300 disabled:opacity-60 whitespace-nowrap"
                       >
                         {updater.downloadProgress.active
                           ? `${updater.downloadProgress.percent}%`
-                          : t.updateNow}
+                          : updater.requiresFullExeUpdate
+                            ? settings.language === 'ur'
+                              ? 'Full EXE Install'
+                              : 'Install EXE'
+                            : t.updateNow}
                       </button>
                     </div>
 

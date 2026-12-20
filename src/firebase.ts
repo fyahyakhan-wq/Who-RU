@@ -149,8 +149,21 @@ export async function signInWithGoogleForBridge(): Promise<{
         'localhost is not authorized in Firebase Auth Console. Please add localhost in Firebase Authorized Domains.',
       );
     }
-    throw err;
+    const detail = code ? ` (${code})` : '';
+    const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+    throw new Error(`${msg}${detail}`);
   }
+}
+
+export const FULL_EXE_REQUIRED_ERROR =
+  'Your installed Who RU EXE is an older version (only the small web patch was applied). Click "Install Full Setup EXE" below to enable Browser Google Sign-In.';
+
+export function isRunningOutdatedElectronShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const bridge = getDesktopElectronAuthBridge();
+  const isElectron =
+    Boolean(bridge?.isElectron) || /Electron/i.test(window.navigator?.userAgent || '');
+  return isElectron && typeof bridge?.openExternal !== 'function';
 }
 
 async function signInViaDesktopBrowserBridge(
@@ -162,6 +175,9 @@ async function signInViaDesktopBrowserBridge(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   });
+  if (startRes.status === 404 || startRes.status === 405) {
+    throw new Error(FULL_EXE_REQUIRED_ERROR);
+  }
   if (!startRes.ok) {
     throw new Error('Could not start browser login session. Please restart the game and retry.');
   }
@@ -170,7 +186,7 @@ async function signInViaDesktopBrowserBridge(
     authUrl?: string;
   };
   if (!state || !authUrl || !bridge.openExternal) {
-    throw new Error('Browser sign-in launcher is unavailable.');
+    throw new Error(FULL_EXE_REQUIRED_ERROR);
   }
 
   await bridge.openExternal(authUrl);
@@ -260,7 +276,13 @@ export async function signInWithGoogleAccount(): Promise<User | null> {
   // Inside Electron Windows EXE: always use the real system browser (Chrome/Edge) loopback bridge
   // so there are ZERO popup blocks and ZERO OAuth invalid_request errors.
   const desktopBridge = getDesktopElectronAuthBridge();
-  if (desktopBridge?.isElectron && typeof desktopBridge.openExternal === 'function') {
+  const isElectronEnv =
+    Boolean(desktopBridge?.isElectron) ||
+    (typeof window !== 'undefined' && /Electron/i.test(window.navigator?.userAgent || ''));
+  if (isElectronEnv) {
+    if (!desktopBridge || typeof desktopBridge.openExternal !== 'function') {
+      throw new Error(FULL_EXE_REQUIRED_ERROR);
+    }
     return await signInViaDesktopBrowserBridge(desktopBridge);
   }
 
