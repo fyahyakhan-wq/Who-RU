@@ -785,13 +785,13 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     <div className="space-y-1">
                       <h4 className="text-sm font-bold text-white">
                         {settings.language === 'ur'
-                          ? 'Google Sign-In Popup Khul Gaya Hai'
-                          : 'Google Sign-In Popup Open'}
+                          ? 'Google Sign-In Browser Mein Khul Gaya Hai'
+                          : 'Google Sign-In Opened in Browser'}
                       </h4>
                       <p className="text-xs text-slate-300 leading-relaxed">
                         {settings.language === 'ur'
-                          ? 'Samne khule hue Google popup mein apna account chunein — login hote hi game khud sync ho jayega.'
-                          : 'Select your Google account in the popup window right above the game to sign in and sync automatically.'}
+                          ? 'Apne browser (Chrome/Edge) mein Google account chunein — login hote hi game khud connect aur sync ho jayega.'
+                          : 'Complete Google sign-in in your browser tab — the game will automatically connect and sync.'}
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -814,7 +814,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         }}
                         className="flex-1 py-2 rounded-lg bg-[#d4a353] text-[#070b12] text-xs font-bold hover:bg-[#e5b86b]"
                       >
-                        {settings.language === 'ur' ? 'Dobara Kholein' : 'Re-open Popup'}
+                        {settings.language === 'ur' ? 'Browser Dobara Kholein' : 'Re-open Browser'}
                       </button>
                     </div>
                   </div>

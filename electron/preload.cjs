@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('whoRuElectron', {
   applyDeltaUpdate: (manifestUrl, rawBaseUrl) =>
     ipcRenderer.invoke('updater:apply-delta', manifestUrl, rawBaseUrl),
   downloadAndInstallUpdate: (url) => ipcRenderer.invoke('updater:download-install', url),
+  openExternal: (url) => ipcRenderer.invoke('auth:open-external', url),
   quitApp: () => ipcRenderer.invoke('app:quit'),
   onUpdateProgress: (callback) => {
     const handler = (_event, payload) => {

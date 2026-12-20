@@ -3,6 +3,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import dgram from 'dgram';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -292,8 +293,127 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.1.4', build: 514 });
+      res.json({ version: '5.1.5', build: 515 });
     }
+  });
+
+  // Loopback-only desktop browser OAuth bridge (Electron opens real Chrome/Edge -> Firebase -> credential back to EXE)
+  interface PendingDesktopAuth {
+    status: 'pending' | 'ok' | 'error';
+    idToken?: string;
+    accessToken?: string;
+    error?: string;
+    createdAt: number;
+  }
+  const DESKTOP_AUTH_TTL_MS = 5 * 60 * 1000;
+  const pendingDesktopAuths = new Map<string, PendingDesktopAuth>();
+
+  const prunePendingDesktopAuths = () => {
+    const now = Date.now();
+    for (const [k, v] of pendingDesktopAuths.entries()) {
+      if (now - v.createdAt > DESKTOP_AUTH_TTL_MS) {
+        pendingDesktopAuths.delete(k);
+      }
+    }
+  };
+
+  const isLoopbackRequest = (req: express.Request): boolean => {
+    const addr = String(req.socket?.remoteAddress || '');
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  };
+
+  const isValidStateToken = (raw: unknown): raw is string =>
+    typeof raw === 'string' && /^[a-f0-9]{32,64}$/.test(raw);
+
+  app.post('/api/auth/start', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: 'Loopback only' });
+      return;
+    }
+    prunePendingDesktopAuths();
+    if (pendingDesktopAuths.size > 50) {
+      pendingDesktopAuths.clear();
+    }
+    const state = crypto.randomBytes(24).toString('hex');
+    pendingDesktopAuths.set(state, { status: 'pending', createdAt: Date.now() });
+    const authUrl = `http://localhost:${PORT}/?authBridge=1&state=${state}`;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, state, authUrl });
+  });
+
+  app.post('/api/auth/complete', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: 'Loopback only' });
+      return;
+    }
+    prunePendingDesktopAuths();
+    const { state, idToken, accessToken, error } = (req.body || {}) as {
+      state?: unknown;
+      idToken?: unknown;
+      accessToken?: unknown;
+      error?: unknown;
+    };
+    if (!isValidStateToken(state)) {
+      res.status(400).json({ error: 'Invalid auth state' });
+      return;
+    }
+    const entry = pendingDesktopAuths.get(state);
+    if (!entry || entry.status !== 'pending') {
+      res.status(404).json({ error: 'Auth session expired or already completed' });
+      return;
+    }
+    if (typeof error === 'string' && error.trim()) {
+      entry.status = 'error';
+      entry.error = error.trim().slice(0, 200);
+      res.json({ ok: true });
+      return;
+    }
+    const cleanId = typeof idToken === 'string' && idToken.length <= 16384 ? idToken.trim() : '';
+    const cleanAccess =
+      typeof accessToken === 'string' && accessToken.length <= 16384 ? accessToken.trim() : '';
+    if (!cleanId && !cleanAccess) {
+      res.status(400).json({ error: 'Missing Google credential token' });
+      return;
+    }
+    entry.status = 'ok';
+    entry.idToken = cleanId || undefined;
+    entry.accessToken = cleanAccess || undefined;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/poll', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: 'Loopback only' });
+      return;
+    }
+    prunePendingDesktopAuths();
+    const state = req.query.state;
+    if (!isValidStateToken(state)) {
+      res.status(400).json({ status: 'expired' });
+      return;
+    }
+    const entry = pendingDesktopAuths.get(state);
+    if (!entry) {
+      res.json({ status: 'expired' });
+      return;
+    }
+    if (entry.status === 'pending') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ status: 'pending' });
+      return;
+    }
+    pendingDesktopAuths.delete(state);
+    res.setHeader('Cache-Control', 'no-store');
+    if (entry.status === 'error') {
+      res.json({ status: 'error', error: entry.error || 'Sign-in cancelled' });
+      return;
+    }
+    res.json({
+      status: 'ok',
+      idToken: entry.idToken || '',
+      accessToken: entry.accessToken || '',
+    });
   });
 
   app.get('/api/health', (_req, res) => {

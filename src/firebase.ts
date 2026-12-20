@@ -4,6 +4,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -82,6 +83,170 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
+interface DesktopElectronAuthBridge {
+  isElectron?: boolean;
+  openExternal?: (url: string) => Promise<{ ok: boolean }>;
+}
+
+function getDesktopElectronAuthBridge(): DesktopElectronAuthBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { whoRuElectron?: DesktopElectronAuthBridge };
+  return w.whoRuElectron || null;
+}
+
+let activeDesktopAuthCancel: (() => void) | null = null;
+
+export function cancelDesktopBrowserGoogleSignIn(): void {
+  if (activeDesktopAuthCancel) {
+    const cancel = activeDesktopAuthCancel;
+    activeDesktopAuthCancel = null;
+    cancel();
+  }
+}
+
+export async function consumeGoogleRedirectCredential(): Promise<{
+  idToken: string;
+  accessToken: string;
+} | null> {
+  try {
+    const res = await getRedirectResult(auth);
+    if (!res) return null;
+    const cred = GoogleAuthProvider.credentialFromResult(res);
+    if (!cred || (!cred.idToken && !cred.accessToken)) return null;
+    return { idToken: cred.idToken || '', accessToken: cred.accessToken || '' };
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogleForBridge(): Promise<{
+  idToken: string;
+  accessToken: string;
+} | null> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const res = await signInWithPopup(auth, provider);
+    const cred = GoogleAuthProvider.credentialFromResult(res);
+    if (!cred || (!cred.idToken && !cred.accessToken)) {
+      throw new Error('Google did not return a valid login credential. Please try again.');
+    }
+    return { idToken: cred.idToken || '', accessToken: cred.accessToken || '' };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Google sign-in window was closed. Click Continue with Google to try again.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        'localhost is not authorized in Firebase Auth Console. Please add localhost in Firebase Authorized Domains.',
+      );
+    }
+    throw err;
+  }
+}
+
+async function signInViaDesktopBrowserBridge(
+  bridge: DesktopElectronAuthBridge,
+): Promise<User | null> {
+  cancelDesktopBrowserGoogleSignIn();
+
+  const startRes = await fetch('/api/auth/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!startRes.ok) {
+    throw new Error('Could not start browser login session. Please restart the game and retry.');
+  }
+  const { state, authUrl } = (await startRes.json()) as {
+    state?: string;
+    authUrl?: string;
+  };
+  if (!state || !authUrl || !bridge.openExternal) {
+    throw new Error('Browser sign-in launcher is unavailable.');
+  }
+
+  await bridge.openExternal(authUrl);
+
+  return await new Promise<User | null>((resolve, reject) => {
+    let stopped = false;
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let timer = 0;
+
+    const cleanup = () => {
+      stopped = true;
+      if (timer) window.clearTimeout(timer);
+      if (activeDesktopAuthCancel === cancelFn) {
+        activeDesktopAuthCancel = null;
+      }
+    };
+
+    const cancelFn = () => {
+      cleanup();
+      resolve(null);
+    };
+    activeDesktopAuthCancel = cancelFn;
+
+    const poll = async () => {
+      if (stopped) return;
+      if (Date.now() > deadline) {
+        cleanup();
+        reject(new Error('Browser sign-in timed out. Click Sign In (Google) to try again.'));
+        return;
+      }
+      try {
+        const res = await fetch(`/api/auth/poll?state=${encodeURIComponent(state)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          timer = window.setTimeout(() => void poll(), 1200);
+          return;
+        }
+        const data = (await res.json()) as {
+          status?: 'pending' | 'ok' | 'error' | 'expired';
+          idToken?: string;
+          accessToken?: string;
+          error?: string;
+        };
+        if (stopped) return;
+
+        if (data.status === 'ok' && (data.idToken || data.accessToken)) {
+          cleanup();
+          const googleCred = GoogleAuthProvider.credential(
+            data.idToken || null,
+            data.accessToken || null,
+          );
+          const signedIn = await signInWithCredential(auth, googleCred);
+          resolve(signedIn.user);
+          return;
+        }
+        if (data.status === 'error') {
+          cleanup();
+          reject(new Error(data.error || 'Google sign-in was cancelled.'));
+          return;
+        }
+        if (data.status === 'expired') {
+          cleanup();
+          reject(new Error('Sign-in session expired. Click Sign In (Google) to try again.'));
+          return;
+        }
+      } catch {
+        // transient local poll error, keep waiting
+      }
+      timer = window.setTimeout(() => void poll(), 900);
+    };
+
+    timer = window.setTimeout(() => void poll(), 900);
+  });
+}
+
 export async function completeGoogleRedirectSignIn(): Promise<User | null> {
   try {
     const res = await getRedirectResult(auth);
@@ -92,6 +257,13 @@ export async function completeGoogleRedirectSignIn(): Promise<User | null> {
 }
 
 export async function signInWithGoogleAccount(): Promise<User | null> {
+  // Inside Electron Windows EXE: always use the real system browser (Chrome/Edge) loopback bridge
+  // so there are ZERO popup blocks and ZERO OAuth invalid_request errors.
+  const desktopBridge = getDesktopElectronAuthBridge();
+  if (desktopBridge?.isElectron && typeof desktopBridge.openExternal === 'function') {
+    return await signInViaDesktopBrowserBridge(desktopBridge);
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
@@ -103,7 +275,6 @@ export async function signInWithGoogleAccount(): Promise<User | null> {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
-      // Seamless fallback when popup is blocked (e.g. older Electron EXE or strict popup blocker)
       try {
         await signInWithRedirect(auth, provider);
         return null;

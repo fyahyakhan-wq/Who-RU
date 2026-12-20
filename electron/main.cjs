@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/5.1.4',
+          'User-Agent': 'WhoRU-Updater/5.1.5',
           Accept: '*/*',
           Connection: 'close',
         },
@@ -666,6 +666,19 @@ ipcMain.handle('updater:download-install', async (_event, downloadUrl) => {
     });
     throw err;
   }
+});
+
+ipcMain.handle('auth:open-external', async (_event, rawUrl) => {
+  if (typeof rawUrl !== 'string') {
+    throw new Error('Invalid URL');
+  }
+  const allowed =
+    /^http:\/\/(localhost|127\.0\.0\.1):3000\//i.test(rawUrl) || /^https:\/\//i.test(rawUrl);
+  if (!allowed) {
+    throw new Error('Blocked external URL');
+  }
+  await shell.openExternal(rawUrl);
+  return { ok: true };
 });
 
 ipcMain.handle('app:quit', () => {

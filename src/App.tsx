@@ -105,6 +105,7 @@ import { TRANSLATIONS } from './i18n/translations';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   auth,
+  cancelDesktopBrowserGoogleSignIn,
   completeGoogleRedirectSignIn,
   createEmailAccount,
   signInWithEmailAccount,
@@ -274,6 +275,7 @@ export default function App() {
   }, []);
 
   const handleCancelAuth = useCallback(() => {
+    cancelDesktopBrowserGoogleSignIn();
     setAuthBusy(false);
     setAuthError(null);
   }, []);

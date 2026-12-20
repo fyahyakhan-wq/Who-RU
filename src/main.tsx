@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { GoogleAuthBridgeView } from './components/GoogleAuthBridgeView.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined') {
@@ -10,8 +11,12 @@ if (typeof window !== 'undefined') {
   });
 }
 
+const isDesktopAuthBridge =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('authBridge') === '1';
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    {isDesktopAuthBridge ? <GoogleAuthBridgeView /> : <App />}
   </ErrorBoundary>,
 );
