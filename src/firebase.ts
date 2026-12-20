@@ -2,9 +2,11 @@ import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -80,7 +82,16 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
-export async function signInWithGoogleAccount(): Promise<User> {
+export async function completeGoogleRedirectSignIn(): Promise<User | null> {
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogleAccount(): Promise<User | null> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
@@ -90,11 +101,21 @@ export async function signInWithGoogleAccount(): Promise<User> {
     const code = (err as { code?: string })?.code || '';
     if (
       code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      code === 'auth/web-storage-unsupported'
+      code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      // Seamless fallback when popup is blocked (e.g. older Electron EXE or strict popup blocker)
+      try {
+        await signInWithRedirect(auth, provider);
+        return null;
+      } catch {
+        throw new Error(
+          'Google popup was blocked by this window. Please install the latest EXE update or use Email & Password below.',
+        );
+      }
+    }
+    if (code === 'auth/web-storage-unsupported') {
       throw new Error(
-        'Browser/device blocked the Google popup. Allow popups for this site or use Email & Password below.',
+        'Device storage is blocked for Google sign-in. Allow storage or use Email & Password below.',
       );
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {

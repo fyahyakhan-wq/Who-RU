@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/5.1.2',
+          'User-Agent': 'WhoRU-Updater/5.1.4',
           Accept: '*/*',
           Connection: 'close',
         },
@@ -344,17 +344,31 @@ function createWindow() {
     },
   });
 
+  const getCleanChromeUserAgent = (rawUa) =>
+    String(rawUa || '')
+      .replace(/Electron\/[^\s]+\s?/gi, '')
+      .replace(/WhoRU[^\s]*\s?/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
   const isAuthPopupUrl = (rawUrl) => {
-    if (!rawUrl || rawUrl === 'about:blank') return true;
+    if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('about:')) return true;
     try {
       const host = new URL(rawUrl).hostname.toLowerCase();
       return (
         host === 'accounts.google.com' ||
         host === 'apis.google.com' ||
+        host === 'myaccount.google.com' ||
+        host === 'consent.google.com' ||
+        host === 'accounts.youtube.com' ||
+        host === 'scenic-crawler-v5zxv.firebaseapp.com' ||
         host.endsWith('.firebaseapp.com') ||
         host.endsWith('.web.app') ||
         host.endsWith('.googleusercontent.com') ||
-        host.endsWith('.google.com')
+        host.endsWith('.google.com') ||
+        host.endsWith('.gstatic.com') ||
+        host === '127.0.0.1' ||
+        host === 'localhost'
       );
     } catch {
       return false;
@@ -374,6 +388,7 @@ function createWindow() {
           x: bounds ? Math.round(bounds.x + (bounds.width - popupW) / 2) : undefined,
           y: bounds ? Math.round(bounds.y + (bounds.height - popupH) / 2) : undefined,
           parent: mainWindow || undefined,
+          modal: false,
           autoHideMenuBar: true,
           title: 'Sign in with Google — Who RU',
           backgroundColor: '#ffffff',
@@ -390,6 +405,25 @@ function createWindow() {
       return { action: 'deny' };
     }
     return { action: 'allow' };
+  });
+
+  // Strip Electron token from OAuth popup User-Agent so Google never blocks the sign-in window
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    try {
+      const cleanUa = getCleanChromeUserAgent(childWindow.webContents.getUserAgent());
+      if (cleanUa) childWindow.webContents.setUserAgent(cleanUa);
+      childWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (isAuthPopupUrl(url)) {
+          return { action: 'allow' };
+        }
+        if (/^https?:\/\//i.test(url)) {
+          void shell.openExternal(url);
+        }
+        return { action: 'deny' };
+      });
+    } catch {
+      // non-fatal UA setup
+    }
   });
 
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
@@ -533,7 +567,10 @@ ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) =>
     process.env.WHO_RU_OTA_DIR = otaDist;
 
     if (mainWindow && !mainWindow.isDestroyed()) {
-      await mainWindow.webContents.session.clearCache();
+      await mainWindow.webContents.session.clearCache().catch(() => {});
+      await mainWindow.webContents.session
+        .clearStorageData({ storages: ['serviceworkers', 'cachestorage'] })
+        .catch(() => {});
       sendUpdaterProgress({
         phase: 'done',
         downloadedBytes: plan.deltaBytes,
@@ -639,6 +676,11 @@ ipcMain.handle('app:quit', () => {
 app.whenReady().then(async () => {
   createWindow();
   await startLocalGameServer();
+  // Purge stale Workbox service workers & cachestorage (keeps localStorage/IndexedDB intact!)
+  await session.defaultSession
+    .clearStorageData({ storages: ['serviceworkers', 'cachestorage'] })
+    .catch(() => {});
+  await session.defaultSession.clearCache().catch(() => {});
   if (mainWindow && !mainWindow.isDestroyed()) {
     void mainWindow.loadURL('http://127.0.0.1:3000');
   }

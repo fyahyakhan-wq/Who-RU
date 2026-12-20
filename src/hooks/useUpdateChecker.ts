@@ -419,6 +419,23 @@ export function useUpdateChecker() {
     } catch {
       // ignore storage cleanup errors
     }
+
+    // Inside Electron desktop EXE, Workbox SW precache can pin old builds after OTA swaps.
+    // Unregister any existing SW and delete CacheStorage while leaving localStorage/IndexedDB intact.
+    if (getElectronBridge()?.isElectron) {
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+      }
+      if ('caches' in window) {
+        void caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+          .catch(() => {});
+      }
+    }
   }, []);
 
   // Listen to native Electron download/delta progress events
@@ -451,7 +468,7 @@ export function useUpdateChecker() {
     let foundWaitingSw = swWaiting;
 
     try {
-      if ('serviceWorker' in navigator) {
+      if (!getElectronBridge()?.isElectron && 'serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
         if (reg) {
           if (reg.waiting) foundWaitingSw = true;
@@ -599,7 +616,7 @@ export function useUpdateChecker() {
     let active = true;
 
     const attachSwListeners = async () => {
-      if (!('serviceWorker' in navigator)) return;
+      if (getElectronBridge()?.isElectron || !('serviceWorker' in navigator)) return;
       try {
         const reg = await navigator.serviceWorker.getRegistration();
         if (!active || !reg) return;

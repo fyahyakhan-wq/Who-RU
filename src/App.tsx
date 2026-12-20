@@ -105,6 +105,7 @@ import { TRANSLATIONS } from './i18n/translations';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   auth,
+  completeGoogleRedirectSignIn,
   createEmailAccount,
   signInWithEmailAccount,
   signInWithGoogleAccount,
@@ -222,6 +223,7 @@ export default function App() {
 
   // Subscribe to Firebase Authentication & load cloud profile on sign-in
   useEffect(() => {
+    void completeGoogleRedirectSignIn();
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);

@@ -292,7 +292,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.1.2', build: 512 });
+      res.json({ version: '5.1.4', build: 514 });
     }
   });
 
@@ -743,6 +743,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use((req, res, next) => {
+      const ua = String(req.headers['user-agent'] || '');
+      if (/Electron/i.test(ua)) {
+        if (req.path === '/registerSW.js') {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.send('// Service worker disabled inside Electron desktop app\n');
+          return;
+        }
+        if (req.path === '/sw.js') {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.send(
+            "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k)))).then(()=>self.registration.unregister())));",
+          );
+          return;
+        }
+      }
       const otaDir = getActiveOtaDistDir();
       if (!otaDir) return next();
       const rel = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
