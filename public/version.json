@@ -1,8 +1,8 @@
 {
-  "version": "5.2.0",
-  "build": 520,
+  "version": "5.2.1",
+  "build": 521,
   "releasedAt": "2026-12-20",
-  "notesEn": "v5.2.0 Photorealistic Overhaul (23+ MB Asset Pack): High-resolution PBR wood/steel/stone/sand/fabric/leather normal & roughness maps, volumetric sky clouds & Gerstner wave shaders, detailed 3D consoles for every ship task, physical acceleration inertia, sprint stamina, tactical brass flashlight [L], and surface-aware stereo WAV acoustics.",
-  "notesUr": "v5.2.0 Photorealistic Overhaul (23+ MB Real Graphics & Sound Pack): Ab har map, jahaz, deewar, samundar, aasman ke badal, kapde, aur task machines asli 3D PBR textures ke sath hain — naye Sprint Stamina, asli movement weight, Flashlight [L], aur asli footstep/samundar ki stereo awazein shamil hain.",
+  "notesEn": "v5.2.1 True Changed-Files-Only Delta Updater: Future updates now split Three.js, Firebase, React, and textures into independent chunks and download ONLY changed files via live SHA lookup + 6x parallel streams (no more full-game or 185 MB downloads).",
+  "notesUr": "v5.2.1 Sirf Updated Files Download Fix: Ab naye updates par poora game ya 185 MB installer download nahi hoga — Three.js, Firebase, aur 23 MB textures cached rahenge aur sirf badli hui files tezi se download hongi.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

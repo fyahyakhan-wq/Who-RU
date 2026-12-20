@@ -293,7 +293,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.2.0', build: 520 });
+      res.json({ version: '5.2.1', build: 521 });
     }
   });
 
@@ -418,7 +418,7 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 520 });
+    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 521 });
   });
 
   app.get('/api/update-download', async (req, res) => {

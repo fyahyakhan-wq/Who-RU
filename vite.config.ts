@@ -95,8 +95,8 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
           if (fs.existsSync(distDir)) {
-            let version = '5.2.0';
-            let build = 520;
+            let version = '5.2.1';
+            let build = 521;
             try {
               const verPath = path.resolve(import.meta.dirname, 'public/version.json');
               if (fs.existsSync(verPath)) {
@@ -117,6 +117,39 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three/') || id.includes('node_modules\\three\\')) {
+              return 'vendor-three';
+            }
+            if (
+              id.includes('node_modules/firebase/') ||
+              id.includes('node_modules/@firebase/') ||
+              id.includes('node_modules\\firebase\\') ||
+              id.includes('node_modules\\@firebase\\')
+            ) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/scheduler/') ||
+              id.includes('node_modules\\react\\') ||
+              id.includes('node_modules\\react-dom\\')
+            ) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },

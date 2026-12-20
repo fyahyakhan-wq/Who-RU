@@ -12,6 +12,8 @@ import {
 
 const RELEASE_PATCH_MANIFEST_URL =
   'https://github.com/fyahyakhan-wq/Who-RU/releases/latest/download/patch-manifest.json';
+const OTA_BRANCH_API_URL =
+  'https://api.github.com/repos/fyahyakhan-wq/Who-RU/branches/ota-patch';
 
 export interface RemoteVersionInfo {
   version: string;
@@ -242,6 +244,35 @@ async function fetchLatestGitHubRelease(): Promise<RemoteVersionInfo | null> {
   };
 }
 
+async function resolveLiveOtaSource(): Promise<{
+  manifestUrl: string;
+  baseUrl: string;
+}> {
+  try {
+    const res = await fetch(`${OTA_BRANCH_API_URL}?t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { commit?: { sha?: string } };
+      const sha = data?.commit?.sha;
+      if (typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)) {
+        const base = `https://raw.githubusercontent.com/fyahyakhan-wq/Who-RU/${sha}`;
+        return {
+          manifestUrl: `${base}/patch-manifest.json`,
+          baseUrl: base,
+        };
+      }
+    }
+  } catch {
+    // Fallback cleanly to branch URL if GitHub API is rate-limited or unreachable
+  }
+  return {
+    manifestUrl: OTA_PATCH_MANIFEST_URL,
+    baseUrl: OTA_PATCH_BASE_URL,
+  };
+}
+
 function getStoredOtaManifest(): PatchManifest | null {
   try {
     const raw = window.localStorage.getItem(OTA_MANIFEST_STORAGE_KEY);
@@ -256,8 +287,9 @@ function getStoredOtaManifest(): PatchManifest | null {
 }
 
 async function inspectWebDeltaPlan(targetVersion?: string, targetBuild?: number): Promise<WebDeltaPlan | null> {
-  let remoteManifest = await fetchJsonNoStore<PatchManifest>(OTA_PATCH_MANIFEST_URL);
-  let patchBaseUrl = OTA_PATCH_BASE_URL;
+  const liveSource = await resolveLiveOtaSource();
+  let remoteManifest = await fetchJsonNoStore<PatchManifest>(liveSource.manifestUrl);
+  let patchBaseUrl = liveSource.baseUrl;
 
   const isManifestAtTarget = (m: PatchManifest | null) =>
     Boolean(
@@ -269,12 +301,20 @@ async function inspectWebDeltaPlan(targetVersion?: string, targetBuild?: number)
           (targetBuild && Number(m.build || 0) >= targetBuild)),
     );
 
+  if (!isManifestAtTarget(remoteManifest) && liveSource.manifestUrl !== OTA_PATCH_MANIFEST_URL) {
+    const branchManifest = await fetchJsonNoStore<PatchManifest>(OTA_PATCH_MANIFEST_URL);
+    if (isManifestAtTarget(branchManifest)) {
+      remoteManifest = branchManifest;
+      patchBaseUrl = OTA_PATCH_BASE_URL;
+    }
+  }
+
   // Fallback to GitHub Release patch-manifest.json asset (different CDN, bypasses raw.githubusercontent.com issues)
   if (!isManifestAtTarget(remoteManifest)) {
     const releaseManifest = await fetchJsonNoStore<PatchManifest>(RELEASE_PATCH_MANIFEST_URL);
     if (isManifestAtTarget(releaseManifest)) {
       remoteManifest = releaseManifest;
-      patchBaseUrl = OTA_PATCH_BASE_URL;
+      patchBaseUrl = liveSource.baseUrl;
     }
   }
 
@@ -296,30 +336,57 @@ async function inspectWebDeltaPlan(targetVersion?: string, targetBuild?: number)
     return null;
   }
 
-  let localManifest = getStoredOtaManifest();
-  if (!localManifest) {
-    const bundledManifest = await fetchJsonNoStore<PatchManifest>('/patch-manifest.json');
-    if (
-      bundledManifest &&
-      Array.isArray(bundledManifest.files) &&
-      bundledManifest.version === APP_VERSION
-    ) {
-      localManifest = bundledManifest;
+  const localHashes = new Map<string, string>();
+  const bundledManifest = await fetchJsonNoStore<PatchManifest>('/patch-manifest.json');
+  if (bundledManifest && Array.isArray(bundledManifest.files)) {
+    for (const f of bundledManifest.files) {
+      if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') {
+        localHashes.set(f.path.replace(/^\/+/, ''), f.sha256);
+      }
     }
   }
 
-  const localHashes = new Map<string, string>();
-  if (localManifest) {
-    for (const f of localManifest.files) {
+  const storedManifest = getStoredOtaManifest();
+  if (storedManifest) {
+    for (const f of storedManifest.files) {
       if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') {
-        localHashes.set(f.path, f.sha256);
+        localHashes.set(f.path.replace(/^\/+/, ''), f.sha256);
       }
+    }
+  }
+
+  // Verify CacheStorage hits for any remaining files so previously cached PBR/audio assets aren't re-downloaded
+  if (typeof window !== 'undefined' && 'caches' in window && window.crypto?.subtle) {
+    const unresolved = remoteManifest.files.filter((item) => {
+      if (!item || typeof item.path !== 'string' || item.path.includes('..')) return false;
+      const clean = item.path.replace(/^\/+/, '');
+      return localHashes.get(clean) !== item.sha256;
+    });
+    if (unresolved.length > 0 && unresolved.length <= 80) {
+      await Promise.all(
+        unresolved.map(async (item) => {
+          const clean = item.path.replace(/^\/+/, '');
+          try {
+            const hit = await caches.match(
+              new URL(`/${clean}`, window.location.origin).toString(),
+              { ignoreSearch: true },
+            );
+            if (hit && hit.ok) {
+              const hex = await sha256HexBrowser(await hit.clone().arrayBuffer());
+              if (hex) localHashes.set(clean, hex);
+            }
+          } catch {
+            // ignore individual cache probe failures
+          }
+        }),
+      );
     }
   }
 
   const changedFiles = remoteManifest.files.filter((item) => {
     if (!item || typeof item.path !== 'string' || item.path.includes('..')) return false;
-    const existingHash = localHashes.get(item.path);
+    const clean = item.path.replace(/^\/+/, '');
+    const existingHash = localHashes.get(clean);
     return !existingHash || existingHash !== item.sha256;
   });
 
@@ -550,12 +617,19 @@ export function useUpdateChecker() {
 
       const isNewer =
         compareSemver(best.version, APP_VERSION) > 0 || best.build > APP_BUILD;
+      const supportsDeltaPatch =
+        Boolean(electronBridge?.applyDeltaUpdate) ||
+        (typeof window !== 'undefined' && 'caches' in window && 'serviceWorker' in navigator);
 
-      // Inspect changed-files-only delta size when an update is available and shell is current
-      if (isNewer && !shellOutdated) {
+      // Inspect changed-files-only delta size whenever delta patching is supported
+      let gotDelta = false;
+      if (isNewer && supportsDeltaPatch) {
         if (electronBridge?.inspectDeltaUpdate) {
-          let gotDelta = false;
-          for (const manifestUrl of [OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]) {
+          const liveSource = await resolveLiveOtaSource();
+          const manifestUrls = Array.from(
+            new Set([liveSource.manifestUrl, OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]),
+          );
+          for (const manifestUrl of manifestUrls) {
             try {
               const delta = await electronBridge.inspectDeltaUpdate(manifestUrl);
               const deltaMatchesTarget =
@@ -577,7 +651,6 @@ export function useUpdateChecker() {
               // try next manifest mirror
             }
           }
-          // If native inspect failed, still compute true delta size via browser fetch so we don't show 161 MB
           if (!gotDelta) {
             try {
               const webDelta = await inspectWebDeltaPlan(best.version, best.build);
@@ -589,9 +662,10 @@ export function useUpdateChecker() {
                   totalFilesCount: webDelta.totalFiles,
                   isDeltaPatch: true,
                 };
+                gotDelta = true;
               }
             } catch {
-              // keep fallback size
+              // keep pending delta state below
             }
           }
         } else {
@@ -610,10 +684,20 @@ export function useUpdateChecker() {
                 totalFilesCount: delta.totalFiles,
                 isDeltaPatch: true,
               };
+              gotDelta = true;
             }
           } catch {
-            // Keep release fallback size
+            // keep pending delta state below
           }
+        }
+
+        // Never display the 185+ MB full installer size when this client updates via changed-files-only delta!
+        if (!gotDelta) {
+          best = {
+            ...best,
+            fileSizeBytes: undefined,
+            isDeltaPatch: true,
+          };
         }
       }
 
@@ -624,7 +708,7 @@ export function useUpdateChecker() {
         downloadUrl: best.downloadUrl || GITHUB_DOWNLOADS_URL,
       });
 
-      if (isNewer || foundWaitingSw || (shellOutdated && Boolean(best.directBinaryUrl))) {
+      if (isNewer || foundWaitingSw) {
         setStatus('available');
         return true;
       }
@@ -715,53 +799,10 @@ export function useUpdateChecker() {
     const binaryUrl = remoteInfo?.directBinaryUrl;
 
     // 1. Electron Windows EXE:
-    // If native shell (preload/main/server.mjs) is outdated (missing Browser Google Sign-In bridge),
-    // run the silent one-click in-game update automatically (no browser or manual download needed).
+    // ALWAYS apply changed-files-only delta update whenever applyDeltaUpdate is present
+    // (never silently hijack with a 185+ MB full installer!).
     if (electronBridge) {
-      if (requiresFullExeUpdate) {
-        let targetUrl = binaryUrl || '';
-        let targetSize = remoteInfo?.fileSizeBytes || 0;
-        if (!targetUrl) {
-          const rel = await fetchLatestGitHubRelease().catch(() => null);
-          if (rel?.directBinaryUrl) {
-            targetUrl = rel.directBinaryUrl;
-            targetSize = rel.fileSizeBytes || 0;
-          }
-        }
-        if (!targetUrl) {
-          setDownloadProgress({
-            active: false,
-            phase: 'error',
-            downloadedBytes: 0,
-            totalBytes: targetSize,
-            percent: 0,
-            errorMsg: '__STILL_PUBLISHING__',
-          });
-          return;
-        }
-        setDownloadProgress({
-          active: true,
-          phase: 'downloading',
-          downloadedBytes: 0,
-          totalBytes: targetSize,
-          percent: 0,
-        });
-        try {
-          await electronBridge.downloadAndInstallUpdate(targetUrl);
-          return;
-        } catch (err) {
-          setDownloadProgress({
-            active: false,
-            phase: 'error',
-            downloadedBytes: 0,
-            totalBytes: targetSize,
-            percent: 0,
-            errorMsg: err instanceof Error ? err.message : 'Download failed',
-          });
-          return;
-        }
-      }
-      if (electronBridge.applyDeltaUpdate && !requiresFullExeUpdate) {
+      if (electronBridge.applyDeltaUpdate) {
         setDownloadProgress({
           active: true,
           phase: 'downloading',
@@ -769,16 +810,21 @@ export function useUpdateChecker() {
           totalBytes: remoteInfo?.fileSizeBytes || 0,
           percent: 0,
         });
+        const liveSource = await resolveLiveOtaSource();
+        const attempts: Array<[string, string]> = [
+          [liveSource.manifestUrl, liveSource.baseUrl],
+          [OTA_PATCH_MANIFEST_URL, OTA_PATCH_BASE_URL],
+          [RELEASE_PATCH_MANIFEST_URL, liveSource.baseUrl],
+        ];
         let lastDeltaErr: unknown = null;
-        for (const manifestUrl of [OTA_PATCH_MANIFEST_URL, RELEASE_PATCH_MANIFEST_URL]) {
+        for (const [manifestUrl, baseUrl] of attempts) {
           try {
-            await electronBridge.applyDeltaUpdate(manifestUrl, OTA_PATCH_BASE_URL);
+            await electronBridge.applyDeltaUpdate(manifestUrl, baseUrl);
             return;
           } catch (deltaErr) {
             lastDeltaErr = deltaErr;
           }
         }
-        // Do NOT silently fall through to a 161 MB EXE download when delta patch updater exists
         setDownloadProgress({
           active: false,
           phase: 'error',
@@ -818,8 +864,10 @@ export function useUpdateChecker() {
       }
     }
 
-    // 2. Android APK / Web / PWA: download ONLY changed files into CacheStorage + reload via SW interceptor
-    if (typeof window !== 'undefined' && 'caches' in window && 'serviceWorker' in navigator) {
+    // 2. Android APK / Web / PWA: download ONLY changed files concurrently into CacheStorage + reload via SW interceptor
+    const supportsWebDelta =
+      typeof window !== 'undefined' && 'caches' in window && 'serviceWorker' in navigator;
+    if (supportsWebDelta) {
       try {
         const plan = await inspectWebDeltaPlan(remoteInfo?.version, remoteInfo?.build);
         const matchesRemote =
@@ -851,46 +899,54 @@ export function useUpdateChecker() {
               ),
             );
 
-            for (const file of plan.changedFiles) {
-              const cleanPath = file.path.replace(/^\/+/, '');
-              const url = `${cleanBase}/${cleanPath}?v=${encodeURIComponent(
-                plan.remoteManifest.version || String(Date.now()),
-              )}`;
-              const res = await fetch(url, { cache: 'no-store' });
-              if (!res.ok) {
-                throw new Error(`HTTP ${res.status} on ${cleanPath}`);
-              }
+            let queueIdx = 0;
+            const queue = plan.changedFiles;
+            const workerCount = Math.min(6, Math.max(1, queue.length));
+            await Promise.all(
+              Array.from({ length: workerCount }, async () => {
+                while (queueIdx < queue.length) {
+                  const file = queue[queueIdx++];
+                  const cleanPath = file.path.replace(/^\/+/, '');
+                  const url = `${cleanBase}/${cleanPath}?v=${encodeURIComponent(
+                    plan.remoteManifest.version || String(Date.now()),
+                  )}`;
+                  const res = await fetch(url, { cache: 'no-store' });
+                  if (!res.ok) {
+                    throw new Error(`HTTP ${res.status} on ${cleanPath}`);
+                  }
 
-              const buf = await res.arrayBuffer();
-              if (file.sha256) {
-                const hex = await sha256HexBrowser(buf);
-                if (hex && hex !== file.sha256) {
-                  throw new Error(`Checksum mismatch on ${cleanPath}`);
+                  const buf = await res.arrayBuffer();
+                  if (file.sha256) {
+                    const hex = await sha256HexBrowser(buf);
+                    if (hex && hex !== file.sha256) {
+                      throw new Error(`Checksum mismatch on ${cleanPath}`);
+                    }
+                  }
+
+                  const targetUrl = new URL(`/${cleanPath}`, window.location.origin).toString();
+                  await otaCache.put(
+                    targetUrl,
+                    new Response(buf, {
+                      status: 200,
+                      headers: {
+                        'Content-Type': getMimeType(cleanPath),
+                        'Cache-Control': 'no-store',
+                      },
+                    }),
+                  );
+
+                  downloadedBytes += buf.byteLength;
+                  const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
+                  setDownloadProgress({
+                    active: true,
+                    phase: 'downloading',
+                    downloadedBytes,
+                    totalBytes: plan.deltaBytes || downloadedBytes,
+                    percent,
+                  });
                 }
-              }
-
-              const targetUrl = new URL(`/${cleanPath}`, window.location.origin).toString();
-              await otaCache.put(
-                targetUrl,
-                new Response(buf, {
-                  status: 200,
-                  headers: {
-                    'Content-Type': getMimeType(cleanPath),
-                    'Cache-Control': 'no-store',
-                  },
-                }),
-              );
-
-              downloadedBytes += buf.byteLength;
-              const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
-              setDownloadProgress({
-                active: true,
-                phase: 'downloading',
-                downloadedBytes,
-                totalBytes: plan.deltaBytes || downloadedBytes,
-                percent,
-              });
-            }
+              }),
+            );
 
             // Prune files deleted in newer version from OTA cache
             const existingKeys = await otaCache.keys();
@@ -919,13 +975,31 @@ export function useUpdateChecker() {
             return;
           }
         }
-      } catch {
-        // Fall through to in-app binary proxy download
-        setDownloadProgress(INITIAL_PROGRESS);
+      } catch (err) {
+        setDownloadProgress({
+          active: false,
+          phase: 'error',
+          downloadedBytes: 0,
+          totalBytes: remoteInfo?.fileSizeBytes || 0,
+          percent: 0,
+          errorMsg: err instanceof Error ? err.message : '__STILL_PUBLISHING__',
+        });
+        return;
       }
+
+      // If delta patching is supported on this device but manifest isn't live yet, DO NOT fall back to a 60-185 MB full binary download!
+      setDownloadProgress({
+        active: false,
+        phase: 'error',
+        downloadedBytes: 0,
+        totalBytes: remoteInfo?.fileSizeBytes || 0,
+        percent: 0,
+        errorMsg: '__STILL_PUBLISHING__',
+      });
+      return;
     }
 
-    // 3. In-app binary download (via server proxy on Web to bypass GitHub CORS, never leaving the game!)
+    // 3. Legacy fallback full binary download only when delta patching is unavailable
     if (binaryUrl && /^https?:\/\//i.test(binaryUrl)) {
       const knownTotal = remoteInfo?.fileSizeBytes || 0;
       setDownloadProgress({
@@ -1039,7 +1113,7 @@ export function useUpdateChecker() {
     }
 
     window.location.reload();
-  }, [downloadProgress.active, remoteInfo, requiresFullExeUpdate]);
+  }, [downloadProgress.active, remoteInfo]);
 
   const installFullExeUpdate = useCallback(async () => {
     if (downloadProgress.active) return;
@@ -1091,6 +1165,9 @@ export function useUpdateChecker() {
     currentBuild: APP_BUILD,
     isOnline,
     isPackagedApp: isPackagedDesktopOrMobileApp(),
+    canDeltaUpdate:
+      Boolean(getElectronBridge()?.applyDeltaUpdate) ||
+      (typeof window !== 'undefined' && 'caches' in window && 'serviceWorker' in navigator),
     requiresFullExeUpdate,
     status,
     remoteInfo,

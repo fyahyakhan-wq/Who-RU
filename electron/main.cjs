@@ -143,8 +143,10 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/5.2.0',
+          'User-Agent': 'WhoRU-Updater/5.2.1',
           Accept: '*/*',
+          'Cache-Control': 'no-cache, no-store, max-age=0',
+          Pragma: 'no-cache',
           Connection: 'close',
         },
       },
@@ -198,6 +200,35 @@ async function netFetchBuffer(targetUrl, onChunk, retries = 2) {
     }
   }
   throw lastErr || new Error('Network fetch failed');
+}
+
+async function resolveOtaRawSource(manifestUrl, fallbackBaseUrl) {
+  const cleanBase = String(fallbackBaseUrl || '').replace(/\/+$/, '');
+  const otaBranchMatch = cleanBase.match(
+    /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([^/]+)$/i,
+  );
+  if (otaBranchMatch && manifestUrl.includes('raw.githubusercontent.com')) {
+    const repoSlug = otaBranchMatch[1];
+    const branch = otaBranchMatch[2];
+    try {
+      const apiBuf = await netFetchBuffer(
+        `https://api.github.com/repos/${repoSlug}/branches/${branch}?t=${Date.now()}`,
+        undefined,
+        0,
+      );
+      const info = JSON.parse(apiBuf.toString('utf8'));
+      const sha = info?.commit?.sha;
+      if (typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)) {
+        return {
+          manifestUrl: `https://raw.githubusercontent.com/${repoSlug}/${sha}/patch-manifest.json`,
+          rawBaseUrl: `https://raw.githubusercontent.com/${repoSlug}/${sha}`,
+        };
+      }
+    } catch {
+      // fallback cleanly if GitHub API is rate-limited
+    }
+  }
+  return { manifestUrl, rawBaseUrl: cleanBase };
 }
 
 function computeDeltaPlan(manifest) {
@@ -451,8 +482,12 @@ ipcMain.handle('updater:inspect-delta', async (_event, manifestUrl) => {
   if (typeof manifestUrl !== 'string' || !/^https:\/\//i.test(manifestUrl)) {
     throw new Error('Invalid manifest URL');
   }
-  const sep = manifestUrl.includes('?') ? '&' : '?';
-  const buf = await netFetchBuffer(`${manifestUrl}${sep}t=${Date.now()}`);
+  const resolved = await resolveOtaRawSource(
+    manifestUrl,
+    manifestUrl.replace(/\/patch-manifest\.json.*$/i, ''),
+  );
+  const sep = resolved.manifestUrl.includes('?') ? '&' : '?';
+  const buf = await netFetchBuffer(`${resolved.manifestUrl}${sep}t=${Date.now()}`);
   const manifest = JSON.parse(buf.toString('utf8'));
   const plan = computeDeltaPlan(manifest);
   return {
@@ -480,11 +515,12 @@ ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) =>
   const otaBase = getOtaBaseDir();
   const otaDist = getOtaDistDir();
   const staging = path.join(otaBase, 'staging');
-  const cleanBase = rawBaseUrl.replace(/\/+$/, '');
+  const resolved = await resolveOtaRawSource(manifestUrl, rawBaseUrl);
+  const cleanBase = resolved.rawBaseUrl;
 
   try {
-    const sep = manifestUrl.includes('?') ? '&' : '?';
-    const manifestBuf = await netFetchBuffer(`${manifestUrl}${sep}t=${Date.now()}`);
+    const sep = resolved.manifestUrl.includes('?') ? '&' : '?';
+    const manifestBuf = await netFetchBuffer(`${resolved.manifestUrl}${sep}t=${Date.now()}`);
     const manifest = JSON.parse(manifestBuf.toString('utf8'));
     const plan = computeDeltaPlan(manifest);
 
@@ -498,39 +534,48 @@ ipcMain.handle('updater:apply-delta', async (_event, manifestUrl, rawBaseUrl) =>
       fs.copyFileSync(item.localPath, dest);
     }
 
-    // Download ONLY changed files
+    // Download ONLY changed files concurrently (up to 6 parallel workers)
     let downloadedBytes = 0;
     const totalBytes = Math.max(1, plan.deltaBytes);
     let lastEmit = 0;
+    let queueIdx = 0;
+    const queue = plan.changedFiles;
+    const workerCount = Math.min(6, Math.max(1, queue.length));
 
-    for (const item of plan.changedFiles) {
-      const fileUrl = `${cleanBase}/${item.path}?v=${encodeURIComponent(manifest.version || Date.now())}`;
-      const fileBuf = await netFetchBuffer(fileUrl, (chunkLen) => {
-        downloadedBytes += chunkLen;
-        const now = Date.now();
-        if (now - lastEmit >= 70) {
-          lastEmit = now;
-          const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
-          sendUpdaterProgress({
-            phase: 'downloading',
-            downloadedBytes,
-            totalBytes: plan.deltaBytes,
-            percent,
-          });
-        }
-      });
+    const runWorker = async () => {
+      while (queueIdx < queue.length) {
+        const item = queue[queueIdx++];
+        const cleanPath = String(item.path || '').replace(/^\/+/, '');
+        const fileUrl = `${cleanBase}/${cleanPath}?v=${encodeURIComponent(manifest.version || Date.now())}`;
+        const fileBuf = await netFetchBuffer(fileUrl, (chunkLen) => {
+          downloadedBytes += chunkLen;
+          const now = Date.now();
+          if (now - lastEmit >= 70) {
+            lastEmit = now;
+            const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
+            sendUpdaterProgress({
+              phase: 'downloading',
+              downloadedBytes,
+              totalBytes: plan.deltaBytes,
+              percent,
+            });
+          }
+        });
 
-      if (item.sha256) {
-        const digest = crypto.createHash('sha256').update(fileBuf).digest('hex');
-        if (digest !== item.sha256) {
-          throw new Error(`Checksum mismatch for ${item.path}`);
+        if (item.sha256) {
+          const digest = crypto.createHash('sha256').update(fileBuf).digest('hex');
+          if (digest !== item.sha256) {
+            throw new Error(`Checksum mismatch for ${item.path}`);
+          }
         }
+
+        const dest = path.join(staging, cleanPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, fileBuf);
       }
+    };
 
-      const dest = path.join(staging, item.path);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, fileBuf);
-    }
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
     // Ensure staging/version.json always matches manifest so server.ts activates this OTA patch
     const stagingVerPath = path.join(staging, 'version.json');

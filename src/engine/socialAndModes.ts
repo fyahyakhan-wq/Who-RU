@@ -496,7 +496,7 @@ export function makeFriendAddUrl(tag: string): string {
 
 export function exportAllProgressJson(profile: PlayerProfile, social: SocialExpansionState, rules: CustomMatchRules): string {
   return JSON.stringify(
-    { app: 'Who RU', version: '5.2.0', exportedAt: new Date().toISOString(), profile, social, rules },
+    { app: 'Who RU', version: '5.2.1', exportedAt: new Date().toISOString(), profile, social, rules },
     null,
     2,
   );

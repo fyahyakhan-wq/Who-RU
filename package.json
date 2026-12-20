@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "5.2.0",
+  "version": "5.2.1",
   "description": "Who RU — 3D Social Deduction Game by FarFX Games",
   "author": "FarFX Games",
   "type": "module",

@@ -444,34 +444,33 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   <div className="min-w-0">
                     <span className="flex items-center gap-2 text-xs font-bold text-emerald-200">
                       <Download className="w-4 h-4 text-emerald-400 shrink-0" />
-                      {updater.requiresFullExeUpdate
-                        ? settings.language === 'ur'
-                          ? 'In-Game Update Ready (Google Sign-In Fix)'
-                          : 'In-Game Update Ready (Google Sign-In Fix)'
-                        : t.updateAvailable}
+                      {t.updateAvailable}
                       {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
                     </span>
-                    {updater.remoteInfo?.fileSizeBytes !== undefined ? (
-                      <span className="block text-[11px] text-emerald-300/80 font-mono-tabular pl-6">
-                        {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
-                        {!updater.requiresFullExeUpdate &&
-                        updater.remoteInfo.isDeltaPatch &&
-                        updater.remoteInfo.changedFilesCount !== undefined
-                          ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
-                          : updater.requiresFullExeUpdate
-                            ? settings.language === 'ur'
-                              ? ' · Auto update game ke andar'
-                              : ' · Auto-updates inside the game'
+                    <span className="block text-[11px] text-emerald-300/80 font-mono-tabular pl-6">
+                      {updater.remoteInfo?.fileSizeBytes !== undefined ? (
+                        <>
+                          {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                          {updater.remoteInfo.isDeltaPatch &&
+                          updater.remoteInfo.changedFilesCount !== undefined
+                            ? ` · ${updater.remoteInfo.changedFilesCount}/${updater.remoteInfo.totalFilesCount ?? updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
                             : ''}
-                      </span>
-                    ) : null}
+                        </>
+                      ) : updater.canDeltaUpdate ? (
+                        settings.language === 'ur'
+                          ? 'Sirf badli hui files tayyar ho rahi hain...'
+                          : 'Calculating changed files only...'
+                      ) : null}
+                    </span>
                   </div>
                   <button
                     type="button"
                     disabled={updater.downloadProgress.active}
                     onClick={() => {
                       clickSfx();
-                      if (updater.requiresFullExeUpdate) {
+                      if (updater.canDeltaUpdate) {
+                        void updater.applyUpdate();
+                      } else if (updater.requiresFullExeUpdate) {
                         void updater.installFullExeUpdate();
                       } else {
                         void updater.applyUpdate();
@@ -2951,34 +2950,33 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="space-y-0.5">
                         <span className="block text-xs font-bold text-emerald-200">
-                          {updater.requiresFullExeUpdate
-                            ? settings.language === 'ur'
-                              ? 'In-Game Update Ready (Google Sign-In Fix)'
-                              : 'In-Game Update Ready (Google Sign-In Fix)'
-                            : t.updateAvailable}
+                          {t.updateAvailable}
                           {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
                         </span>
-                        {updater.remoteInfo?.fileSizeBytes !== undefined ? (
-                          <span className="block text-[11px] text-emerald-300/85 font-mono-tabular">
-                            {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
-                            {!updater.requiresFullExeUpdate &&
-                            updater.remoteInfo.isDeltaPatch &&
-                            updater.remoteInfo.changedFilesCount !== undefined
-                              ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
-                              : updater.requiresFullExeUpdate
-                                ? settings.language === 'ur'
-                                  ? ' · Auto update game ke andar'
-                                  : ' · Auto-updates inside the game'
+                        <span className="block text-[11px] text-emerald-300/85 font-mono-tabular">
+                          {updater.remoteInfo?.fileSizeBytes !== undefined ? (
+                            <>
+                              {t.updateSizeLabel}: {formatBytesToMb(updater.remoteInfo.fileSizeBytes)}
+                              {updater.remoteInfo.isDeltaPatch &&
+                              updater.remoteInfo.changedFilesCount !== undefined
+                                ? ` · ${updater.remoteInfo.changedFilesCount}/${updater.remoteInfo.totalFilesCount ?? updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
                                 : ''}
-                          </span>
-                        ) : null}
+                            </>
+                          ) : updater.canDeltaUpdate ? (
+                            settings.language === 'ur'
+                              ? 'Sirf badli hui files tayyar ho rahi hain...'
+                              : 'Calculating changed files only...'
+                          ) : null}
+                        </span>
                       </div>
                       <button
                         type="button"
                         disabled={updater.downloadProgress.active}
                         onClick={() => {
                           clickSfx();
-                          if (updater.requiresFullExeUpdate) {
+                          if (updater.canDeltaUpdate) {
+                            void updater.applyUpdate();
+                          } else if (updater.requiresFullExeUpdate) {
                             void updater.installFullExeUpdate();
                           } else {
                             void updater.applyUpdate();
