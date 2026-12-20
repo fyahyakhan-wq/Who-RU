@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, LogIn, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, LogIn, ShieldCheck } from 'lucide-react';
 import {
   consumeGoogleRedirectCredential,
+  FIREBASE_PROJECT_ID,
   signInWithGoogleForBridge,
 } from '../firebase';
 
 const BRIDGE_STATE_KEY = 'whoru_desktop_auth_state';
+const BRIDGE_CB_PORT_KEY = 'whoru_desktop_auth_cbport';
+
+function parseValidCbPort(raw: string | null): number | null {
+  if (!raw || !/^\d{4,5}$/.test(raw)) return null;
+  const n = Number.parseInt(raw, 10);
+  return n >= 1024 && n <= 65535 ? n : null;
+}
 
 function getInitialBridgeState(): string {
   try {
@@ -13,6 +21,10 @@ function getInitialBridgeState(): string {
     const fromUrl = params.get('state') || '';
     if (/^[a-f0-9]{32,64}$/.test(fromUrl)) {
       window.sessionStorage.setItem(BRIDGE_STATE_KEY, fromUrl);
+      const cbPort = parseValidCbPort(params.get('cbPort'));
+      if (cbPort) {
+        window.sessionStorage.setItem(BRIDGE_CB_PORT_KEY, String(cbPort));
+      }
       return fromUrl;
     }
     const saved = window.sessionStorage.getItem(BRIDGE_STATE_KEY) || '';
@@ -25,13 +37,46 @@ function getInitialBridgeState(): string {
   return '';
 }
 
+function getStoredCbPort(): number | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = parseValidCbPort(params.get('cbPort'));
+    if (fromUrl) return fromUrl;
+    return parseValidCbPort(window.sessionStorage.getItem(BRIDGE_CB_PORT_KEY));
+  } catch {
+    return null;
+  }
+}
+
 export function GoogleAuthBridgeView() {
   const [bridgeState] = useState<string>(getInitialBridgeState);
+  const [cbPort] = useState<number | null>(getStoredCbPort);
   const [status, setStatus] = useState<'ready' | 'busy' | 'done' | 'error'>('ready');
   const [message, setMessage] = useState<string>('');
+  const [isUnauthorizedDomain, setIsUnauthorizedDomain] = useState(false);
 
   const sendCredentialToDesktopApp = useCallback(
     async (state: string, idToken: string, accessToken: string) => {
+      const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+      const isLocalLoopback = host === 'localhost' || host === '127.0.0.1';
+
+      if (!isLocalLoopback) {
+        const port = cbPort || 3000;
+        const hashParams = new URLSearchParams();
+        if (idToken) hashParams.set('idToken', idToken);
+        if (accessToken) hashParams.set('accessToken', accessToken);
+        try {
+          window.sessionStorage.removeItem(BRIDGE_STATE_KEY);
+          window.sessionStorage.removeItem(BRIDGE_CB_PORT_KEY);
+        } catch {
+          // ignore
+        }
+        window.location.replace(
+          `http://localhost:${port}/?authBridgeComplete=1&state=${encodeURIComponent(state)}#${hashParams.toString()}`,
+        );
+        return;
+      }
+
       const res = await fetch('/api/auth/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -43,6 +88,7 @@ export function GoogleAuthBridgeView() {
       }
       try {
         window.sessionStorage.removeItem(BRIDGE_STATE_KEY);
+        window.sessionStorage.removeItem(BRIDGE_CB_PORT_KEY);
       } catch {
         // ignore
       }
@@ -56,7 +102,7 @@ export function GoogleAuthBridgeView() {
         }
       }, 1500);
     },
-    [],
+    [cbPort],
   );
 
   useEffect(() => {
@@ -81,6 +127,27 @@ export function GoogleAuthBridgeView() {
       return;
     }
 
+    // Complete cross-origin hand-off returned via URL hash from authorized Cloud Run host
+    try {
+      const search = new URLSearchParams(window.location.search);
+      if (search.get('authBridgeComplete') === '1' && window.location.hash) {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const idToken = hashParams.get('idToken') || '';
+        const accessToken = hashParams.get('accessToken') || '';
+        window.history.replaceState(null, '', `/?authBridgeComplete=1&state=${encodeURIComponent(bridgeState)}`);
+        if (idToken || accessToken) {
+          setStatus('busy');
+          void sendCredentialToDesktopApp(bridgeState, idToken, accessToken).catch((err) => {
+            setStatus('error');
+            setMessage(err instanceof Error ? err.message : 'Google sign-in failed.');
+          });
+          return;
+        }
+      }
+    } catch {
+      // ignore malformed hash
+    }
+
     let cancelled = false;
     void (async () => {
       try {
@@ -91,8 +158,10 @@ export function GoogleAuthBridgeView() {
         }
       } catch (err) {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+          setIsUnauthorizedDomain(/unauthorized|Authorized Domains/i.test(msg));
           setStatus('error');
-          setMessage(err instanceof Error ? err.message : 'Google sign-in failed.');
+          setMessage(msg);
         }
       }
     })();
@@ -110,9 +179,13 @@ export function GoogleAuthBridgeView() {
     }
     setStatus('busy');
     setMessage('');
+    setIsUnauthorizedDomain(false);
     try {
       try {
         window.sessionStorage.setItem(BRIDGE_STATE_KEY, bridgeState);
+        if (cbPort) {
+          window.sessionStorage.setItem(BRIDGE_CB_PORT_KEY, String(cbPort));
+        }
       } catch {
         // ignore
       }
@@ -123,10 +196,14 @@ export function GoogleAuthBridgeView() {
       }
       await sendCredentialToDesktopApp(bridgeState, cred.idToken, cred.accessToken);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in cancelled or failed.';
+      setIsUnauthorizedDomain(/unauthorized|Authorized Domains/i.test(msg));
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Google sign-in cancelled or failed.');
+      setMessage(msg);
     }
-  }, [bridgeState, sendCredentialToDesktopApp]);
+  }, [bridgeState, cbPort, sendCredentialToDesktopApp]);
+
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`;
 
   return (
     <div className="min-h-screen w-full bg-[#070b12] text-[#f4efe6] flex items-center justify-center p-4">
@@ -153,8 +230,24 @@ export function GoogleAuthBridgeView() {
         ) : (
           <div className="space-y-3">
             {status === 'error' && message && (
-              <div className="rounded-xl bg-rose-950/60 border border-rose-400/40 px-4 py-3 text-xs text-rose-200 text-left">
-                {message}
+              <div className="rounded-xl bg-rose-950/60 border border-rose-400/40 px-4 py-3 text-xs text-rose-200 text-left space-y-2.5">
+                <p>{message}</p>
+                {isUnauthorizedDomain && (
+                  <div className="pt-1 border-t border-rose-400/25 space-y-2 text-[11px] text-amber-200">
+                    <p>
+                      Firebase Console mein ek dafa <strong>localhost</strong> add karein (Authentication → Settings → Authorized domains → Add domain → <strong>localhost</strong>), ya game mein Email/Password use karein:
+                    </p>
+                    <a
+                      href={firebaseAuthSettingsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4a353] text-[#070b12] font-bold hover:bg-[#e5b86b] transition"
+                    >
+                      Open Firebase Authorized Domains
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -179,7 +272,7 @@ export function GoogleAuthBridgeView() {
 
             <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 pt-1">
               <ShieldCheck className="w-3.5 h-3.5 text-[#d4a353]" />
-              Secure localhost bridge · Zero popup errors
+              Secure browser bridge · Zero popup errors
             </div>
           </div>
         )}

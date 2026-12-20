@@ -1,8 +1,8 @@
 {
-  "version": "5.2.1",
-  "build": 521,
+  "version": "5.2.2",
+  "build": 522,
   "releasedAt": "2026-12-20",
-  "notesEn": "v5.2.1 True Changed-Files-Only Delta Updater: Future updates now split Three.js, Firebase, React, and textures into independent chunks and download ONLY changed files via live SHA lookup + 6x parallel streams (no more full-game or 185 MB downloads).",
-  "notesUr": "v5.2.1 Sirf Updated Files Download Fix: Ab naye updates par poora game ya 185 MB installer download nahi hoga — Three.js, Firebase, aur 23 MB textures cached rahenge aur sirf badli hui files tezi se download hongi.",
+  "notesEn": "v5.2.2 Google Sign-In Authorized Domain Fix: Added automatic Cloud Run/AI Studio Google sign-in relay for desktop EXE + 1-click Firebase Authorized Domains helper (changed-files-only delta update < 1 MB).",
+  "notesUr": "v5.2.2 Google Sign-In Fix: Desktop EXE Google login ke liye Cloud Run relay aur 1-click Firebase Authorized Domains button add ho gaya hai (sirf chhoti badli hui files < 1 MB download hongi).",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

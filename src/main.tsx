@@ -11,9 +11,12 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const isDesktopAuthBridge =
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('authBridge') === '1';
+const authParams =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+const isDesktopAuthBridge = Boolean(
+  authParams &&
+    (authParams.get('authBridge') === '1' || authParams.get('authBridgeComplete') === '1'),
+);
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/5.2.1',
+          'User-Agent': 'WhoRU-Updater/5.2.2',
           Accept: '*/*',
           'Cache-Control': 'no-cache, no-store, max-age=0',
           Pragma: 'no-cache',
@@ -210,6 +210,9 @@ async function resolveOtaRawSource(manifestUrl, fallbackBaseUrl) {
   if (otaBranchMatch && manifestUrl.includes('raw.githubusercontent.com')) {
     const repoSlug = otaBranchMatch[1];
     const branch = otaBranchMatch[2];
+    if (/^[a-f0-9]{40}$/i.test(branch)) {
+      return { manifestUrl, rawBaseUrl: cleanBase };
+    }
     try {
       const apiBuf = await netFetchBuffer(
         `https://api.github.com/repos/${repoSlug}/branches/${branch}?t=${Date.now()}`,

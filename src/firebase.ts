@@ -21,6 +21,7 @@ export const db = initializeFirestore(
   { experimentalAutoDetectLongPolling: true },
   firebaseConfig.firestoreDatabaseId,
 );
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -170,6 +171,47 @@ export function isRunningOutdatedElectronShell(): boolean {
   return isElectron && typeof bridge?.openExternal !== 'function';
 }
 
+const HOSTED_AUTH_BRIDGE_ORIGINS = [
+  'https://who-ru.ai.studio',
+  'https://who-ru-316095435371.asia-east1.run.app',
+];
+
+async function resolveAuthorizedAuthBridgeUrl(
+  state: string,
+  localAuthUrl: string,
+): Promise<string> {
+  let cbPort = '3000';
+  try {
+    cbPort = new URL(localAuthUrl).port || '3000';
+  } catch {
+    // keep default 3000
+  }
+
+  const probeOrigin = async (origin: string): Promise<string | null> => {
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 1200);
+    try {
+      const res = await fetch(`${origin}/api/health?t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      const health = (await res.json()) as { authBridge?: boolean; serverBuild?: number };
+      if (health?.authBridge === true && Number(health.serverBuild || 0) >= 522) {
+        return `${origin}/?authBridge=1&state=${encodeURIComponent(state)}&cbPort=${encodeURIComponent(cbPort)}`;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(t);
+    }
+  };
+
+  const candidates = await Promise.all(HOSTED_AUTH_BRIDGE_ORIGINS.map(probeOrigin));
+  return candidates.find((u): u is string => Boolean(u)) || localAuthUrl;
+}
+
 async function signInViaDesktopBrowserBridge(
   bridge: DesktopElectronAuthBridge,
 ): Promise<User | null> {
@@ -193,7 +235,8 @@ async function signInViaDesktopBrowserBridge(
     throw new Error(FULL_EXE_REQUIRED_ERROR);
   }
 
-  await bridge.openExternal(authUrl);
+  const targetAuthUrl = await resolveAuthorizedAuthBridgeUrl(state, authUrl);
+  await bridge.openExternal(targetAuthUrl);
 
   return await new Promise<User | null>((resolve, reject) => {
     let stopped = false;

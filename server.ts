@@ -293,7 +293,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.2.1', build: 521 });
+      res.json({ version: '5.2.2', build: 522 });
     }
   });
 
@@ -418,7 +418,7 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 521 });
+    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 522 });
   });
 
   app.get('/api/update-download', async (req, res) => {
@@ -910,8 +910,8 @@ async function startServer() {
           return;
         }
       }
-      // Always serve fresh index.html (never cached) for root or ?authBridge=1
-      if (rel === 'index.html' || req.query.authBridge === '1') {
+      // Always serve fresh index.html (never cached) for root or desktop auth bridge callbacks
+      if (rel === 'index.html' || req.query.authBridge === '1' || req.query.authBridgeComplete === '1') {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         const targetIndex =
           otaDir && fs.existsSync(path.join(otaDir, 'index.html'))
