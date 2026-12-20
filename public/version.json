@@ -2,7 +2,7 @@
   "version": "5.1.6",
   "build": 516,
   "releasedAt": "2026-12-20",
-  "notesEn": "v5.1.6 Google Sign-In Full EXE Detection & Localhost Cache Fix: Fixes the issue where small in-app OTA patches updated the menu to v5.1.5 without updating the Windows EXE native bridge. Older EXEs now automatically show an 'Install Full Setup EXE' button, and localhost Chrome/Edge auth disables stale Service Worker caching.",
-  "notesUr": "v5.1.6 Google Sign-In Full EXE Detection & Localhost Fix: Chhota in-app update (OTA) sirf menu ko v5.1.5 karta tha aur purani EXE ka native Google bridge update nahi hota tha. Ab purani EXE khud 'Install Full Setup EXE' button dikhayegi aur browser Google Sign-In bina cache/popup error ke kaam karega.",
+  "notesEn": "v5.1.6 Automatic In-Game Update & Localhost Auth Fix: Older EXEs now update automatically right inside the game when you tap Update Now (no browser or manual installer download needed), fixing Browser Google Sign-In and disabling stale localhost Service Worker caching.",
+  "notesUr": "v5.1.6 Automatic In-Game Update & Google Sign-In Fix: Ab purani EXE mein bhi browser se kuch download nahi karna padega — bas game ke andar Update Now dabayein aur game khud update aur restart hokar Google Sign-In theek kar dega.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

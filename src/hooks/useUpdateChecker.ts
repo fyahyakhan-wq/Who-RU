@@ -512,21 +512,6 @@ export function useUpdateChecker() {
         }
       }
 
-      // Attach binary size & direct asset download URL from GitHub Release as fallback
-      // Keep delta size priority: we inspect patch-manifest right below before showing 161 MB EXE size.
-      if (relManifest && compareSemver(relManifest.version, best.version) >= 0) {
-        best = {
-          ...best,
-          directBinaryUrl: relManifest.directBinaryUrl || best.directBinaryUrl,
-          assetName: relManifest.assetName || best.assetName,
-          fileSizeBytes: relManifest.fileSizeBytes || best.fileSizeBytes,
-          downloadUrl: relManifest.downloadUrl || best.downloadUrl,
-        };
-      }
-
-      const isNewer =
-        compareSemver(best.version, APP_VERSION) > 0 || best.build > APP_BUILD;
-
       // Detect outdated Electron native EXE binary (preload.cjs / main.cjs / server.mjs)
       // because OTA delta patches can only update dist/, not the browser Google Sign-In bridge.
       const electronBridge = getElectronBridge();
@@ -545,6 +530,26 @@ export function useUpdateChecker() {
         }
       }
       setRequiresFullExeUpdate(shellOutdated);
+
+      // Attach binary size & direct asset download URL from GitHub Release as fallback.
+      // When shellOutdated is true, attach the latest published release URL even if a newer tag is still building
+      // so the in-game Update Now button always works in one click.
+      if (
+        relManifest &&
+        (compareSemver(relManifest.version, best.version) >= 0 ||
+          (shellOutdated && !best.directBinaryUrl && Boolean(relManifest.directBinaryUrl)))
+      ) {
+        best = {
+          ...best,
+          directBinaryUrl: relManifest.directBinaryUrl || best.directBinaryUrl,
+          assetName: relManifest.assetName || best.assetName,
+          fileSizeBytes: relManifest.fileSizeBytes || best.fileSizeBytes,
+          downloadUrl: relManifest.downloadUrl || best.downloadUrl,
+        };
+      }
+
+      const isNewer =
+        compareSemver(best.version, APP_VERSION) > 0 || best.build > APP_BUILD;
 
       // Inspect changed-files-only delta size when an update is available and shell is current
       if (isNewer && !shellOutdated) {
@@ -711,25 +716,45 @@ export function useUpdateChecker() {
 
     // 1. Electron Windows EXE:
     // If native shell (preload/main/server.mjs) is outdated (missing Browser Google Sign-In bridge),
-    // install the full Setup EXE instead of an OTA delta patch so Google Sign-In is genuinely fixed.
+    // run the silent one-click in-game update automatically (no browser or manual download needed).
     if (electronBridge) {
-      if (requiresFullExeUpdate && binaryUrl) {
+      if (requiresFullExeUpdate) {
+        let targetUrl = binaryUrl || '';
+        let targetSize = remoteInfo?.fileSizeBytes || 0;
+        if (!targetUrl) {
+          const rel = await fetchLatestGitHubRelease().catch(() => null);
+          if (rel?.directBinaryUrl) {
+            targetUrl = rel.directBinaryUrl;
+            targetSize = rel.fileSizeBytes || 0;
+          }
+        }
+        if (!targetUrl) {
+          setDownloadProgress({
+            active: false,
+            phase: 'error',
+            downloadedBytes: 0,
+            totalBytes: targetSize,
+            percent: 0,
+            errorMsg: '__STILL_PUBLISHING__',
+          });
+          return;
+        }
         setDownloadProgress({
           active: true,
           phase: 'downloading',
           downloadedBytes: 0,
-          totalBytes: remoteInfo?.fileSizeBytes || 0,
+          totalBytes: targetSize,
           percent: 0,
         });
         try {
-          await electronBridge.downloadAndInstallUpdate(binaryUrl);
+          await electronBridge.downloadAndInstallUpdate(targetUrl);
           return;
         } catch (err) {
           setDownloadProgress({
             active: false,
             phase: 'error',
             downloadedBytes: 0,
-            totalBytes: remoteInfo?.fileSizeBytes || 0,
+            totalBytes: targetSize,
             percent: 0,
             errorMsg: err instanceof Error ? err.message : 'Download failed',
           });

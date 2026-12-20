@@ -446,8 +446,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       <Download className="w-4 h-4 text-emerald-400 shrink-0" />
                       {updater.requiresFullExeUpdate
                         ? settings.language === 'ur'
-                          ? 'Full EXE Update Zaroori (Google Sign-In Fix)'
-                          : 'Full EXE Update Required (Google Sign-In Fix)'
+                          ? 'In-Game Update Ready (Google Sign-In Fix)'
+                          : 'In-Game Update Ready (Google Sign-In Fix)'
                         : t.updateAvailable}
                       {updater.remoteInfo?.version ? ` (v${updater.remoteInfo.version})` : ''}
                     </span>
@@ -458,7 +458,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         updater.remoteInfo.isDeltaPatch &&
                         updater.remoteInfo.changedFilesCount !== undefined
                           ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
-                          : ''}
+                          : updater.requiresFullExeUpdate
+                            ? settings.language === 'ur'
+                              ? ' · Auto update game ke andar'
+                              : ' · Auto-updates inside the game'
+                            : ''}
                       </span>
                     ) : null}
                   </div>
@@ -477,11 +481,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                   >
                     {updater.downloadProgress.active
                       ? `${updater.downloadProgress.percent}%`
-                      : updater.requiresFullExeUpdate
-                        ? settings.language === 'ur'
-                          ? 'Full EXE Install'
-                          : 'Install EXE'
-                        : t.updateNow}
+                      : t.updateNow}
                   </button>
                 </div>
 
@@ -932,10 +932,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                     >
                       <Download className="w-3.5 h-3.5" />
                       {updater.downloadProgress.active
-                        ? `Downloading Setup EXE... ${updater.downloadProgress.percent}%`
+                        ? `Updating game... ${updater.downloadProgress.percent}%`
                         : settings.language === 'ur'
-                          ? 'Full Setup EXE Download & Install Karein'
-                          : 'Install Full Setup EXE'}
+                          ? 'Update Now (Game Ke Andar)'
+                          : 'Update Now (In-Game)'}
                     </button>
                   )}
                 </div>
@@ -2953,8 +2953,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         <span className="block text-xs font-bold text-emerald-200">
                           {updater.requiresFullExeUpdate
                             ? settings.language === 'ur'
-                              ? 'Full EXE Update Zaroori Hai (Google Sign-In Fix)'
-                              : 'Full EXE Update Required (Google Sign-In Fix)'
+                              ? 'In-Game Update Ready (Google Sign-In Fix)'
+                              : 'In-Game Update Ready (Google Sign-In Fix)'
                             : t.updateAvailable}
                           {updater.remoteInfo?.version ? `: v${updater.remoteInfo.version}` : ''}
                         </span>
@@ -2965,7 +2965,11 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                             updater.remoteInfo.isDeltaPatch &&
                             updater.remoteInfo.changedFilesCount !== undefined
                               ? ` · ${updater.remoteInfo.changedFilesCount} ${t.changedFilesSuffix}`
-                              : ''}
+                              : updater.requiresFullExeUpdate
+                                ? settings.language === 'ur'
+                                  ? ' · Auto update game ke andar'
+                                  : ' · Auto-updates inside the game'
+                                : ''}
                           </span>
                         ) : null}
                       </div>
@@ -2984,11 +2988,7 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                       >
                         {updater.downloadProgress.active
                           ? `${updater.downloadProgress.percent}%`
-                          : updater.requiresFullExeUpdate
-                            ? settings.language === 'ur'
-                              ? 'Full EXE Install'
-                              : 'Install EXE'
-                            : t.updateNow}
+                          : t.updateNow}
                       </button>
                     </div>
 

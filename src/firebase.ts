@@ -160,7 +160,7 @@ export async function signInWithGoogleForBridge(): Promise<{
 }
 
 export const FULL_EXE_REQUIRED_ERROR =
-  'Your installed Who RU EXE is an older version (only the small web patch was applied). Click "Install Full Setup EXE" below to enable Browser Google Sign-In.';
+  'Google Sign-In ke liye ek dafa in-game auto update chahiye. Neeche "Update Now" dabayein — game khud update aur restart ho jayega (browser se download nahi karna padega).';
 
 export function isRunningOutdatedElectronShell(): boolean {
   if (typeof window === 'undefined') return false;

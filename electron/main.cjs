@@ -245,8 +245,20 @@ function waitForServer(url, retries = 150) {
 
 async function startLocalGameServer() {
   process.env.NODE_ENV = 'production';
-  process.env.WHO_RU_OTA_DIR = getOtaDistDir();
-  const serverEntry = path.join(__dirname, '..', 'server.mjs');
+  const otaBase = getOtaBaseDir();
+  const otaDist = getOtaDistDir();
+  process.env.WHO_RU_OTA_DIR = otaDist;
+  let serverEntry = path.join(__dirname, '..', 'server.mjs');
+  const otaServerEntry = path.join(otaBase, 'server.mjs');
+  if (fs.existsSync(otaServerEntry)) {
+    const bundledVer =
+      readJsonSafe(path.join(resolveBundledSubpath('dist'), 'version.json')) ||
+      readJsonSafe(resolveBundledSubpath('public', 'version.json'));
+    const otaVer = readJsonSafe(path.join(otaDist, 'version.json'));
+    if (otaVer && Number(otaVer.build || 0) >= Number(bundledVer?.build || 0)) {
+      serverEntry = otaServerEntry;
+    }
+  }
   const fileUrl = 'file://' + serverEntry.replace(/\\/g, '/');
   await import(fileUrl);
   await waitForServer('http://127.0.0.1:3000/api/health');
