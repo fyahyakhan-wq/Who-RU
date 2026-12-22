@@ -1,0 +1,322 @@
+{
+  "version": "5.2.4",
+  "build": 524,
+  "totalBytes": 32965576,
+  "files": [
+    {
+      "path": "apple-touch-icon.png",
+      "sha256": "de5c91f25a86a2cbef9f82ec0c55edad87a107a3427263210b222f18953c1b1a",
+      "size": 1298
+    },
+    {
+      "path": "assets/aistudio/image_00615e56.png",
+      "sha256": "00615e56bf4725829f26a3c11151066ce284c69ce45d22dd18c22303b1f0e882",
+      "size": 2076
+    },
+    {
+      "path": "assets/aistudio/image_01b5857e.png",
+      "sha256": "01b5857e287751e7ca748985363d2f4e525d350a64946f5fe5a9f41b8a976604",
+      "size": 85810
+    },
+    {
+      "path": "assets/aistudio/image_29f34c40.png",
+      "sha256": "29f34c40105498e8547fb4bfaddb1d5868aef901b4c87aee655471f2db6c06c9",
+      "size": 111580
+    },
+    {
+      "path": "assets/aistudio/image_2c1400d0.png",
+      "sha256": "2c1400d0afee3b5a60906ec992b74b5665c2edb6f5351ec8a880134228fa4e1c",
+      "size": 1299991
+    },
+    {
+      "path": "assets/aistudio/image_43ef38f4.png",
+      "sha256": "43ef38f48d6e27d4ced50d2d94c57cfc2502e5d673e9cdc7f9a3c758e6e62406",
+      "size": 105497
+    },
+    {
+      "path": "assets/aistudio/image_693e7930.png",
+      "sha256": "693e79306b31137f0a3f0a7427bc19c607bc9e27a3e9bc7431ba21cdd2b89f36",
+      "size": 100316
+    },
+    {
+      "path": "assets/aistudio/image_85aa8e21.png",
+      "sha256": "85aa8e211e268bfcae4914a5a46f8fcdfc17779b42716e48e5b357a10ccd9b02",
+      "size": 107779
+    },
+    {
+      "path": "assets/aistudio/image_867660c2.png",
+      "sha256": "867660c20560311b372d1c9b29fb20c182275d3c9258aa9160e3c30a29a9d0a3",
+      "size": 95381
+    },
+    {
+      "path": "assets/aistudio/image_a02b5643.png",
+      "sha256": "a02b56430fc0e584bd84641e9b1f27746aea2ce7a40256c2a9292ced70a145e4",
+      "size": 854100
+    },
+    {
+      "path": "assets/aistudio/image_a0a478e4.png",
+      "sha256": "a0a478e424b3dcfa442b90d1a4ee934a490a5674638fdd8559395b1742fcb671",
+      "size": 104602
+    },
+    {
+      "path": "assets/audio/footstep_metal.wav",
+      "sha256": "485a3f7cce4ebb9d9b5486f4c0c0b477db98ea908a328f68b58e1fe8d16610e6",
+      "size": 60020
+    },
+    {
+      "path": "assets/audio/footstep_sand.wav",
+      "sha256": "5f2135d287a04fe2cf6a5cdf302d9fc349d237f0715e4d81db9ff851474f3da2",
+      "size": 63548
+    },
+    {
+      "path": "assets/audio/footstep_wood.wav",
+      "sha256": "ad6b733ae4ec066141c23d5d78a81b84a7950ac4952f44becd61fd2c8420d8f8",
+      "size": 49436
+    },
+    {
+      "path": "assets/audio/ocean_hull_ambience.wav",
+      "sha256": "8dca548463ca781a86374f4fbcd732d6e3bd45ae12d5192d0905c5de2e7404f0",
+      "size": 2116844
+    },
+    {
+      "path": "assets/audio/ship_bell.wav",
+      "sha256": "8eba4e3e7b4db715b63c6704e67f67801a47a42e00d9331ccebf0a57683b3ccb",
+      "size": 458684
+    },
+    {
+      "path": "assets/audio/storm_ambience.wav",
+      "sha256": "9b83f219bdd806887f04c3884f69a476f43227f25e2b95df6e8dabed3ccc5370",
+      "size": 1764044
+    },
+    {
+      "path": "assets/audio/sub_sonar_ambience.wav",
+      "sha256": "35e1c53ff83cd5e278806140adeae2124f2d09db00709240ec918fc4f5f50310",
+      "size": 1764044
+    },
+    {
+      "path": "assets/index-DIf8OVru.js",
+      "sha256": "857d148b5f00dca7d010dae1894f992738db2ab317d5f1fff7f60e651033d4fa",
+      "size": 577067
+    },
+    {
+      "path": "assets/index-DNXcGQ0J.css",
+      "sha256": "4ed358e4655a05f9077231ae72b33b373ef01f5b18035d8544c3155920537f81",
+      "size": 78301
+    },
+    {
+      "path": "assets/menu_ocean_voyage_1797508787595-CXxQQdYi.jpg",
+      "sha256": "13fa005aa2af7c0e8f579e5631f26e24bdcbe1fb0eee747f9fe453e5c6083479",
+      "size": 1046690
+    },
+    {
+      "path": "assets/pbr/fabric_normal.png",
+      "sha256": "5f64c83fa3d6304fcf2ce7a108f877cff7b4c636492d792f8a4b61e9496a6cc5",
+      "size": 1115523
+    },
+    {
+      "path": "assets/pbr/leather_normal.png",
+      "sha256": "ccd151a8fce71f2f2259ded76003030527d0ec2cfab85f75c56fe892a228274d",
+      "size": 1603201
+    },
+    {
+      "path": "assets/pbr/mahogany_albedo.png",
+      "sha256": "e294237bf0ca22039a5c287d87626612e38d502bfc9f9192489e2ca3a7373d8e",
+      "size": 276938
+    },
+    {
+      "path": "assets/pbr/mahogany_normal.png",
+      "sha256": "0fbabc2122af95a8568bbdaf9de6da0f36bef4099726c347d3514ed161263e15",
+      "size": 462894
+    },
+    {
+      "path": "assets/pbr/mahogany_roughness.png",
+      "sha256": "2f8571baed11c036781340454a4c015c18996183b790fd08b6b30dbfed9b09fb",
+      "size": 223193
+    },
+    {
+      "path": "assets/pbr/ocean_normal.png",
+      "sha256": "379b09a008f1b01cfd06109e2edd9c9e55f22a96012f53b1c20e4cb020ac7316",
+      "size": 852551
+    },
+    {
+      "path": "assets/pbr/ocean_normal2.png",
+      "sha256": "a533a8a223b8a85cf3436e263b56af29094060c35cb795b09ad02bf0026f0920",
+      "size": 1594763
+    },
+    {
+      "path": "assets/pbr/plaster_albedo.png",
+      "sha256": "1b9d4882950fe2cc5846610af993f1db1fa1debd54dd10955574537a1854b72c",
+      "size": 307824
+    },
+    {
+      "path": "assets/pbr/plaster_normal.png",
+      "sha256": "c29f7c81bf76ae7e6f922c784bbdc94d35eb41a36e0ab853d96133a31ef7e9af",
+      "size": 544112
+    },
+    {
+      "path": "assets/pbr/rug_albedo.png",
+      "sha256": "654a48694515f495f6beb3a1056d1b112615d847ee96b35b84608a5cc67f361c",
+      "size": 144421
+    },
+    {
+      "path": "assets/pbr/rug_normal.png",
+      "sha256": "3c6a2693b5800563067b08613c00f382fde5503c997fdeea7cf891f19aa01224",
+      "size": 274795
+    },
+    {
+      "path": "assets/pbr/sand_albedo.png",
+      "sha256": "310a9e21e0307d1f2aff500d0e8fe2eeb4505e16d561aa6592ff108d89aeaa9d",
+      "size": 614377
+    },
+    {
+      "path": "assets/pbr/sand_normal.png",
+      "sha256": "ba95288bd4b674ab6a15bc8d68c7a52e66e62df4e53638b8e78c510d95c2e038",
+      "size": 1756417
+    },
+    {
+      "path": "assets/pbr/sky_clouds.png",
+      "sha256": "5eccd5101984b25a2a3f323492b16cc10467ae553f2a31c0c53111781b056220",
+      "size": 276111
+    },
+    {
+      "path": "assets/pbr/steel_albedo.png",
+      "sha256": "72161603e3f9fda0533ed38308ef3c11a61872f66ff4f3b6db349cba25f10054",
+      "size": 228722
+    },
+    {
+      "path": "assets/pbr/steel_normal.png",
+      "sha256": "00747a7b73f208ee3b3105d9626152dd234cd21f0d23f3d3bdd84f8a8068fba7",
+      "size": 459903
+    },
+    {
+      "path": "assets/pbr/steel_roughness.png",
+      "sha256": "5e118eb377c04b52980be960de11d3abb8ed6dd1885d465317a1314b0f0a9d6e",
+      "size": 256425
+    },
+    {
+      "path": "assets/pbr/stone_albedo.png",
+      "sha256": "a0e5dc4b7f744f9a8a3c90d1f679773ba10eb977b7ee8c68a67d8cd4f4aad485",
+      "size": 330800
+    },
+    {
+      "path": "assets/pbr/stone_normal.png",
+      "sha256": "898ffc28f3aaa0e4739646436f758fdb758db380932d7cd37e80a7314149aa35",
+      "size": 787541
+    },
+    {
+      "path": "assets/pbr/teak_albedo.png",
+      "sha256": "5199d632e5f22de215f39b2f26f66f86a22a778e389c40a9b0efec0434a23bbb",
+      "size": 758559
+    },
+    {
+      "path": "assets/pbr/teak_normal.png",
+      "sha256": "efa14004a51b75cea81aba75b6b7894b0ad8430b7d4abd10a607c88cc7e7dd4e",
+      "size": 2310312
+    },
+    {
+      "path": "assets/pbr/teak_roughness.png",
+      "sha256": "8ef668c7a2bcb7e1d329e583b560227bbaef0415e686a2375bef2c26c5edcdae",
+      "size": 662366
+    },
+    {
+      "path": "assets/rolldown-runtime-Dl_DZoUm.js",
+      "sha256": "7a1c0346b11423c38dcbc809c9d58e8fe4ec9729b5485a68ba43b83bcbff0a89",
+      "size": 590
+    },
+    {
+      "path": "assets/vendor-firebase-D4v95yjm.js",
+      "sha256": "dad3cea0105d32591983509e61e201667b63bfc671911351322c83deec6cbfd2",
+      "size": 577591
+    },
+    {
+      "path": "assets/vendor-icons-CvLOvuq9.js",
+      "sha256": "4adfbe4ba6cd320a4f87af8c0354d750168fad309e9198213a7b0fd9d9d829ae",
+      "size": 26373
+    },
+    {
+      "path": "assets/vendor-react-6rQsGaCc.js",
+      "sha256": "b4ee9dcf6f03f4ae2fe4d936e8417a1ee0c0557b9ce5eadf906b6d863e5be386",
+      "size": 210024
+    },
+    {
+      "path": "assets/vendor-three-FjjTUdlT.js",
+      "sha256": "70bc0bfeac962d97b304e3843940180fae2c296494780d72905e43f8e934852d",
+      "size": 596976
+    },
+    {
+      "path": "favicon.ico",
+      "sha256": "bc88feae6081c308910ad43229d571b474c46641b44c6b102f2397ba54245bff",
+      "size": 319696
+    },
+    {
+      "path": "icon.svg",
+      "sha256": "d20982d5536ce3f320f028091dfdb8c74a2ef2c7f8177c62f7ec1d2b435e4c34",
+      "size": 554
+    },
+    {
+      "path": "index.html",
+      "sha256": "f079ace1734970cda8f99e7aa8e8a693b695c7de7be6c746083744e74e4f3b70",
+      "size": 2528
+    },
+    {
+      "path": "manifest.webmanifest",
+      "sha256": "941d3ceda455e891ea4eca5f2ee3621ddac5802e05c1333b146ddf0ddb2bb493",
+      "size": 558
+    },
+    {
+      "path": "ota-hook.js",
+      "sha256": "5ad96a7581224028537173355388d9f4da065605467598e1f76fa625b06bf6b3",
+      "size": 1518
+    },
+    {
+      "path": "pwa-192x192.png",
+      "sha256": "8112250b9b35f10a9be1dbe5a4a87658ec0c955a5187ea1048bef9764753a26d",
+      "size": 1539
+    },
+    {
+      "path": "pwa-512x512.png",
+      "sha256": "078236e42164e724977349d73aa9b21a304e8b52510d99e42488b146f7a54262",
+      "size": 6939
+    },
+    {
+      "path": "pwa-maskable-512x512.png",
+      "sha256": "70c82de4db4fe687d5523a02ced091fd2ff90c2e4922920d2a2674ae5c5a9d01",
+      "size": 6683
+    },
+    {
+      "path": "registerSW.js",
+      "sha256": "9742073ef7fc795e7673d98f272992843298426a0ffd8cb3507784df5143608b",
+      "size": 134
+    },
+    {
+      "path": "src/assets/images/itch_cover_art_1797534403133.jpg",
+      "sha256": "35e78caceef898a2d8ededb01a9b485738b1e35e929b74ff98bf7e1fe6a90511",
+      "size": 891780
+    },
+    {
+      "path": "src/assets/images/menu_ocean_voyage_1797508787595.jpg",
+      "sha256": "13fa005aa2af7c0e8f579e5631f26e24bdcbe1fb0eee747f9fe453e5c6083479",
+      "size": 1046690
+    },
+    {
+      "path": "src/assets/images/screenshot_engine_sabotage_1797534405009.jpg",
+      "sha256": "10635d645498a7ea7d624d6fbeb59e98f879dd558ac47e742c1cb6f95eb99bb8",
+      "size": 819781
+    },
+    {
+      "path": "src/assets/images/screenshot_saloon_debate_1797534403318.jpg",
+      "sha256": "2a625e79a4c32621d72c75dc353674ffe7cd81342bd2c6e64adc22fa38592488",
+      "size": 865617
+    },
+    {
+      "path": "src/assets/images/screenshot_ship_deck_1797534402191.jpg",
+      "sha256": "c69cfa66bf15d5bad0c9ea09fe123e49d314124d6f7e786b32f3fb25a0a7dc02",
+      "size": 900404
+    },
+    {
+      "path": "version.json",
+      "sha256": "cfe4ef44d2d880ecab08493df8bbac37301fc77cfa073254e581da831c0b3539",
+      "size": 745
+    }
+  ]
+}
