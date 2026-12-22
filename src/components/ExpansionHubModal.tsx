@@ -206,7 +206,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
 
   const applyPreset = (preset: 'fast' | 'classic' | 'chaos' | 'pro') => {
     if (preset === 'fast') {
-      onUpdateRules({ ...rules, moveSpeed: 1.4, killCooldown: 12, taskCount: 3, discussTime: 5, votingTime: 20 });
+      onUpdateRules({ ...rules, moveSpeed: 1.4, killCooldown: 12, taskCount: 6, discussTime: 5, votingTime: 20 });
     } else if (preset === 'classic') {
       onUpdateRules({ ...DEFAULT_CUSTOM_RULES });
     } else if (preset === 'chaos') {
@@ -887,7 +887,7 @@ export const ExpansionHubModal: React.FC<ExpansionHubModalProps> = ({
                 </label>
                 <label className="p-2.5 rounded-xl bg-[#070b12] border border-white/10 space-y-1">
                   <span className="flex justify-between"><span>Tasks / Player</span><strong className="text-[#d4a353]">{rules.taskCount}</strong></span>
-                  <input type="range" min={2} max={7} step={1} value={rules.taskCount} onChange={(e) => onUpdateRules({ ...rules, taskCount: Number(e.target.value) })} className="w-full" />
+                  <input type="range" min={4} max={16} step={1} value={rules.taskCount} onChange={(e) => onUpdateRules({ ...rules, taskCount: Number(e.target.value) })} className="w-full" />
                 </label>
                 <label className="p-2.5 rounded-xl bg-[#070b12] border border-white/10 space-y-1">
                   <span className="flex justify-between"><span>Discuss Time</span><strong className="text-[#d4a353]">{rules.discussTime}s</strong></span>

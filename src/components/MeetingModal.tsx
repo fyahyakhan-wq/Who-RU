@@ -543,7 +543,14 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 </div>
               ))}
             </div>
-            {local?.alive && meeting.phase !== 'results' && (
+            {local?.alive && meeting.phase !== 'results' && local.silencedForMeeting && (
+              <div className="border-t border-rose-500/35 bg-rose-950/60 px-4 py-3 text-xs text-rose-200 font-semibold">
+                {isUr
+                  ? 'Aap ko Silencer ne is meeting ke liye KHAMOSH kar diya hai — sirf vote kar sakte hain.'
+                  : 'You were Silenced by the Ship Silencer — chat is locked for this meeting, voting remains open.'}
+              </div>
+            )}
+            {local?.alive && meeting.phase !== 'results' && !local.silencedForMeeting && (
               <div className="border-t border-white/10">
                 <div className="px-2.5 pt-2 flex gap-1 overflow-x-auto pb-1">
                   {QUICK_CHAT_PRESETS.slice(0, 5).map((q) => (

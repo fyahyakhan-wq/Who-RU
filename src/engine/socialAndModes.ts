@@ -18,7 +18,7 @@ const BOT_ROSTER_KEY = 'whoru_farfx_bots_v145';
 export const DEFAULT_CUSTOM_RULES: CustomMatchRules = {
   moveSpeed: 1.0,
   killCooldown: 20,
-  taskCount: 4,
+  taskCount: 10,
   discussTime: 8,
   votingTime: 30,
   visualTasks: true,
@@ -496,7 +496,7 @@ export function makeFriendAddUrl(tag: string): string {
 
 export function exportAllProgressJson(profile: PlayerProfile, social: SocialExpansionState, rules: CustomMatchRules): string {
   return JSON.stringify(
-    { app: 'Who RU', version: '5.2.3', exportedAt: new Date().toISOString(), profile, social, rules },
+    { app: 'Who RU', version: '5.2.4', exportedAt: new Date().toISOString(), profile, social, rules },
     null,
     2,
   );

@@ -143,7 +143,7 @@ function nodeGetResponse(targetUrl, redirectsLeft = 8) {
       parsed,
       {
         headers: {
-          'User-Agent': 'WhoRU-Updater/5.2.3',
+          'User-Agent': 'WhoRU-Updater/5.2.4',
           Accept: '*/*',
           'Cache-Control': 'no-cache, no-store, max-age=0',
           Pragma: 'no-cache',

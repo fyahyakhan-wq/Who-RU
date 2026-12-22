@@ -814,6 +814,8 @@ class GlobalOnlineManager {
       type === 'game:task' ||
       type === 'game:sabotage' ||
       type === 'game:shield' ||
+      type === 'game:cloak' ||
+      type === 'game:silence' ||
       type === 'game:meeting_end'
     ) {
       broadcast({ ...msg, senderId });
@@ -842,6 +844,8 @@ class GlobalOnlineManager {
         type === 'game:task' ||
         type === 'game:sabotage' ||
         type === 'game:shield' ||
+        type === 'game:cloak' ||
+        type === 'game:silence' ||
         type === 'game:report' ||
         type === 'game:emergency' ||
         type === 'game:vote') &&

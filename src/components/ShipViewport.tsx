@@ -14,6 +14,7 @@ import type {
   TimeOfDay,
   WeatherMode,
 } from '../types/game';
+import { DEFAULT_KEYBINDS, formatKeyCode } from '../types/game';
 import { createShipTextures } from '../engine/textures';
 import { buildShipWorld, type ShipWorldHandles } from '../engine/shipBuilder';
 import { buildLobbyRoomWorld } from '../engine/lobbyRoomBuilder';
@@ -224,15 +225,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
     const hemiLight = new THREE.HemisphereLight(0xc2e4ff, 0x1a4259, isMobileGpu ? 1.18 : 0.96);
     const moonKey = new THREE.DirectionalLight(0xfff0cc, 1.88);
-    moonKey.position.set(-34, 48, -65);
+    moonKey.position.set(-48, 68, -82);
     moonKey.castShadow = !isSoftwareGl && settingsRef.current.shadows;
     moonKey.shadow.mapSize.set(isMobileGpu ? 1024 : 2048, isMobileGpu ? 1024 : 2048);
     moonKey.shadow.camera.near = 5;
-    moonKey.shadow.camera.far = 165;
-    moonKey.shadow.camera.left = -46;
-    moonKey.shadow.camera.right = 46;
-    moonKey.shadow.camera.top = 46;
-    moonKey.shadow.camera.bottom = -46;
+    moonKey.shadow.camera.far = 230;
+    moonKey.shadow.camera.left = -72;
+    moonKey.shadow.camera.right = 72;
+    moonKey.shadow.camera.top = 72;
+    moonKey.shadow.camera.bottom = -72;
     moonKey.shadow.bias = -0.00045;
     moonKey.shadow.normalBias = 0.022;
 
@@ -473,6 +474,38 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
     const lobbyLocalPos = { x: 0, z: 2.8, yaw: 0, pitch: -0.05 };
     let lobbyNetSendAcc = 0;
 
+    // Dedicated anonymous shadow figure for the boarding intro knife reveal (never reveals who killer is!)
+    const anonShadowRig = createCharacterModel('', '#06090f', 'assassin', {
+      hatId: 'beanie',
+      visorId: 'standard',
+      showRoleGear: false,
+      textures,
+    });
+    anonShadowRig.nameSprite.visible = false;
+    anonShadowRig.group.visible = false;
+    const shadowCloakMat = new THREE.MeshStandardMaterial({
+      color: 0x070b12,
+      roughness: 0.94,
+      metalness: 0.04,
+    });
+    anonShadowRig.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        let inKnife = false;
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (cur === anonShadowRig.knifeGroup) {
+            inKnife = true;
+            break;
+          }
+          cur = cur.parent;
+        }
+        if (!inKnife) {
+          (obj as THREE.Mesh).material = shadowCloakMat;
+        }
+      }
+    });
+    shipWorld.shipGroup.add(anonShadowRig.group);
+
     rebuildMapWorldRef.current = (nextMapId: MapId) => {
       for (const rig of charRigs.values()) {
         shipWorld.shipGroup.remove(rig.group);
@@ -486,6 +519,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         shipWorld.shipGroup.remove(bm);
       }
       bodyMeshes.clear();
+      shipWorld.shipGroup.remove(anonShadowRig.group);
       shipWorld.dispose();
       shipWorld = buildShipWorld(
         scene,
@@ -496,6 +530,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         weatherRef.current,
         timeOfDayRef.current,
       );
+      shipWorld.shipGroup.add(anonShadowRig.group);
     };
 
     const knifeSpot = new THREE.PointLight(0xfef08a, 0, 7, 1.5);
@@ -558,8 +593,10 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         return;
       }
 
+      const kb = settingsRef.current.keybinds || DEFAULT_KEYBINDS;
+
       if (modeRef.current === 'lobby_room') {
-        if (e.code === 'KeyE') {
+        if (e.code === kb.interact || e.code === 'KeyE') {
           const distWard = Math.hypot(
             lobbyLocalPos.x - lobbyRoomWorld.wardrobeStation.x,
             lobbyLocalPos.z - lobbyRoomWorld.wardrobeStation.z,
@@ -585,13 +622,13 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
       }
 
       if (modeRef.current !== 'playing') return;
-      if (e.code === 'KeyE') callbacksRef.current.onActionKey?.('E');
-      else if (e.code === 'KeyF') callbacksRef.current.onActionKey?.('F');
-      else if (e.code === 'KeyR') callbacksRef.current.onActionKey?.('R');
-      else if (e.code === 'KeyQ') callbacksRef.current.onActionKey?.('Q');
-      else if (e.code === 'KeyV') callbacksRef.current.onActionKey?.('V');
-      else if (e.code === 'KeyL' || e.code === 'KeyT') toggleFlashlight();
-      else if (e.code === 'Tab') {
+      if (e.code === kb.interact) callbacksRef.current.onActionKey?.('E');
+      else if (e.code === kb.strike) callbacksRef.current.onActionKey?.('F');
+      else if (e.code === kb.report) callbacksRef.current.onActionKey?.('R');
+      else if (e.code === kb.ability) callbacksRef.current.onActionKey?.('Q');
+      else if (e.code === kb.vent) callbacksRef.current.onActionKey?.('V');
+      else if (e.code === kb.flashlight || e.code === 'KeyT') toggleFlashlight();
+      else if (e.code === kb.sabotage) {
         e.preventDefault();
         callbacksRef.current.onActionKey?.('Tab');
       }
@@ -828,20 +865,53 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
         rig.setShielded(p.shielded);
 
+        const localPlayerTeam = players.find((pl) => pl.id === localIdRef.current)?.team;
+        const isCloaked = Boolean(p.cloakedUntil && Date.now() < p.cloakedUntil);
+        const hiddenByCloak = isCloaked && localPlayerTeam !== 'imposter';
+
         if (currentMode === 'intro_cinematic') {
-          rig.group.visible = true;
-          const seat = activeMap.banquetSeats[p.seatIndex % activeMap.banquetSeats.length];
-          rig.group.position.set(seat.x, 0, seat.z);
-          rig.group.rotation.y = seat.yaw;
-          rig.setSitting(true);
-          rig.setKnifeVisible(p.seatIndex === killerSeatRef.current);
+          rig.setSitting(false);
+          rig.setKnifeVisible(false);
           rig.nameSprite.visible = false;
           const pm = petMeshes.get(p.id);
           if (pm) pm.group.visible = false;
+
+          const bp = activeMap.boardingPath;
+          if (introElapsed < 4.55) {
+            rig.group.visible = true;
+            // Stagger passengers walking up from Harbor Pier -> Gangplank -> Ship Deck
+            const stagger = (p.seatIndex % Math.max(1, players.length)) * 0.14;
+            const prog = THREE.MathUtils.clamp((introElapsed / 4.5) * 1.18 - stagger * 0.65, 0, 1);
+            const laneOffset = ((p.seatIndex % 2) - 0.5) * 0.72;
+            let px = bp.plankX1 - 3.6;
+            let py = -0.55;
+            let pz = bp.plankZ1 + laneOffset;
+            if (prog < 0.25) {
+              const s = prog / 0.25;
+              px = THREE.MathUtils.lerp(bp.plankX1 - 3.6, bp.plankX1, s);
+              py = -0.55;
+            } else if (prog < 0.7) {
+              const s = (prog - 0.25) / 0.45;
+              px = THREE.MathUtils.lerp(bp.plankX1, bp.plankX2, s);
+              pz = THREE.MathUtils.lerp(bp.plankZ1 + laneOffset * 0.65, bp.plankZ2 + laneOffset * 0.5, s);
+              py = THREE.MathUtils.lerp(-0.55, 0, s);
+            } else {
+              const s = (prog - 0.7) / 0.3;
+              px = THREE.MathUtils.lerp(bp.plankX2, bp.endX + (p.seatIndex % 3) * 0.85, s);
+              pz = THREE.MathUtils.lerp(bp.plankZ2 + laneOffset * 0.5, bp.endZ + laneOffset * 1.8, s);
+              py = 0;
+            }
+            rig.group.position.set(px, py, pz);
+            rig.group.rotation.y = Math.PI * 0.5;
+            rig.animateWalk(3.4, elapsed + p.seatIndex * 0.55);
+            rig.group.position.y += py;
+          } else {
+            rig.group.visible = false;
+          }
         } else {
           rig.setSitting(false);
-          rig.nameSprite.visible = p.id !== localIdRef.current && p.alive;
-          rig.group.visible = p.alive && !p.inVent && p.id !== localIdRef.current;
+          rig.nameSprite.visible = p.id !== localIdRef.current && p.alive && !hiddenByCloak;
+          rig.group.visible = p.alive && !p.inVent && !hiddenByCloak && p.id !== localIdRef.current;
           rig.group.position.x = THREE.MathUtils.lerp(rig.group.position.x, p.x, 0.32);
           rig.group.position.z = THREE.MathUtils.lerp(rig.group.position.z, p.z, 0.32);
           rig.group.rotation.y = p.yaw;
@@ -850,7 +920,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
           const pm = petMeshes.get(p.id);
           if (pm) {
-            pm.group.visible = p.alive && !p.inVent && p.id !== localIdRef.current;
+            pm.group.visible = p.alive && !p.inVent && !hiddenByCloak && p.id !== localIdRef.current;
             const sideX = Math.cos(p.yaw) * 0.72;
             const sideZ = -Math.sin(p.yaw) * 0.72;
             const flying = pm.petId === 'parrot' || pm.petId === 'brass_drone' || pm.petId === 'mini_kraken';
@@ -860,6 +930,25 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             pm.group.rotation.y = p.yaw;
           }
         }
+      }
+
+      // Position anonymous shadowed killer silhouette during Phase 2 of onboarding intro
+      if (currentMode === 'intro_cinematic' && introElapsed >= 4.5) {
+        const bp = activeMap.boardingPath;
+        anonShadowRig.group.visible = true;
+        anonShadowRig.group.position.set(bp.plankX2 + 1.85, 0, bp.plankZ2);
+        anonShadowRig.group.rotation.y = Math.PI * 0.35;
+        anonShadowRig.setSitting(false);
+        const bladeShown = introElapsed >= 4.85 && introElapsed < 6.75;
+        anonShadowRig.setKnifeVisible(bladeShown);
+        if (bladeShown) {
+          const pull = Math.min(1, (introElapsed - 4.85) / 0.4);
+          anonShadowRig.rightArm.rotation.x = -0.35 - pull * 0.65 + Math.sin((introElapsed - 4.85) * 2.8) * 0.08;
+        } else {
+          anonShadowRig.rightArm.rotation.x = THREE.MathUtils.lerp(anonShadowRig.rightArm.rotation.x, 0.05, 0.2);
+        }
+      } else {
+        anonShadowRig.group.visible = false;
       }
 
       const bodyIds = new Set(bodiesRef.current.map((b) => b.id));
@@ -958,14 +1047,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         knifeSpot.intensity = 0;
         lobbyRoomWorld.update(elapsed);
 
+        const kb = settingsRef.current.keybinds || DEFAULT_KEYBINDS;
         const joy = mobileMoveRef?.current || { x: 0, y: 0, sprint: false };
         const rawFwd =
-          (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
-          (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) +
+          (keys[kb.moveForward] || keys['ArrowUp'] ? 1 : 0) -
+          (keys[kb.moveBackward] || keys['ArrowDown'] ? 1 : 0) +
           joy.y;
         const rawStrafe =
-          (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
-          (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) +
+          (keys[kb.moveRight] || keys['ArrowRight'] ? 1 : 0) -
+          (keys[kb.moveLeft] || keys['ArrowLeft'] ? 1 : 0) +
           joy.x;
         const fwd = THREE.MathUtils.clamp(rawFwd, -1, 1);
         const str = THREE.MathUtils.clamp(rawStrafe, -1, 1);
@@ -1180,46 +1270,49 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
         flashSpot.intensity = 0;
         introElapsed += dt;
 
-        const killerSeat = activeMap.banquetSeats[killerSeatRef.current % activeMap.banquetSeats.length];
-        const dirX = Math.sin(killerSeat.yaw);
-        const dirZ = Math.cos(killerSeat.yaw);
+        const bp = activeMap.boardingPath;
 
-        if (introElapsed < 4.2) {
-          const p = introElapsed / 4.2;
-          const sweep = -Math.PI * 0.8 + p * Math.PI * 1.25;
+        if (introElapsed < 4.5) {
+          const p = introElapsed / 4.5;
+          const midX = (bp.plankX1 + bp.plankX2) * 0.5;
           camera.position.set(
-            Math.sin(sweep) * 7.6,
-            3.35 - p * 0.9,
-            Math.cos(sweep) * 9.2,
+            THREE.MathUtils.lerp(bp.plankX1 - 3.5, bp.plankX2 + 5.5, p),
+            4.8 - p * 1.4,
+            bp.plankZ1 + 9.2 - p * 2.2,
           );
-          camera.lookAt(0, 1.15, 0);
+          camera.lookAt(midX + 1.5, 0.7, bp.plankZ1);
           knifeSpot.intensity = 0;
         } else {
           if (!introPhase2Triggered) {
             introPhase2Triggered = true;
             callbacksRef.current.onIntroPhaseChange?.(2);
           }
-          if (introElapsed > 5.0 && !introStingPlayed) {
+          if (introElapsed > 4.95 && !introStingPlayed) {
             introStingPlayed = true;
             soundEngine.playKnifeSting();
           }
 
-          const t = Math.min(1, (introElapsed - 4.2) / 3.2);
-          const handX = killerSeat.x + dirX * 0.45 - dirZ * 0.32;
-          const handZ = killerSeat.z + dirZ * 0.45 + dirX * 0.32;
-          _camGoal.set(
-            handX + dirZ * 1.45 + dirX * 0.6,
-            1.45 - t * 0.32,
-            handZ - dirX * 1.45 + dirZ * 0.6,
-          );
-          camera.position.lerp(_camGoal, 0.08);
-          _lookTarget.set(handX, 0.82, handZ);
+          // Dramatic shadowed silhouette close-up focusing strictly on coat hand + hidden blade
+          const figX = bp.plankX2 + 1.85;
+          const figZ = bp.plankZ2;
+          const bladeGlow =
+            introElapsed >= 4.85 && introElapsed < 6.75
+              ? 12 + Math.sin(elapsed * 9) * 2.5
+              : Math.max(0, 4 * (1 - Math.min(1, (introElapsed - 6.75) / 1.0)));
+
+          _camGoal.set(figX + 1.15, 1.08, figZ + 1.45);
+          if (introElapsed < 4.65) {
+            camera.position.copy(_camGoal);
+          } else {
+            camera.position.lerp(_camGoal, 0.14);
+          }
+          _lookTarget.set(figX + 0.18, 0.96, figZ + 0.08);
           camera.lookAt(_lookTarget);
 
-          knifeSpot.position.set(handX + dirX * 0.4, 1.5, handZ + dirZ * 0.4);
-          knifeSpot.intensity = 10 + Math.sin(elapsed * 10) * 2.5;
+          knifeSpot.position.set(figX + 0.65, 1.15, figZ + 0.55);
+          knifeSpot.intensity = bladeGlow;
 
-          if (introElapsed >= 8.4 && !introFinished) {
+          if (introElapsed >= 8.8 && !introFinished) {
             introFinished = true;
             callbacksRef.current.onIntroComplete?.();
           }
@@ -1230,14 +1323,15 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
         const local = playersRef.current.find((p) => p.id === localIdRef.current);
         if (local) {
+          const kb = settingsRef.current.keybinds || DEFAULT_KEYBINDS;
           const joy = mobileMoveRef?.current || { x: 0, y: 0, sprint: false };
           const rawForward =
-            (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
-            (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) +
+            (keys[kb.moveForward] || keys['ArrowUp'] ? 1 : 0) -
+            (keys[kb.moveBackward] || keys['ArrowDown'] ? 1 : 0) +
             joy.y;
           const rawStrafe =
-            (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
-            (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) +
+            (keys[kb.moveRight] || keys['ArrowRight'] ? 1 : 0) -
+            (keys[kb.moveLeft] || keys['ArrowLeft'] ? 1 : 0) +
             joy.x;
           const forward = THREE.MathUtils.clamp(rawForward, -1, 1);
           const strafe = THREE.MathUtils.clamp(rawStrafe, -1, 1);
@@ -1253,7 +1347,7 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
           let activeSprint = false;
           if (local.alive && !local.inVent) {
-            const wantSprint = Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || joy.sprint);
+            const wantSprint = Boolean(keys[kb.sprint] || keys['ShiftRight'] || joy.sprint);
             const movingInput = Math.abs(forward) > 0.05 || Math.abs(strafe) > 0.05;
 
             if (wantSprint && movingInput && !sprintExhausted && stamina > 1) {
@@ -1479,6 +1573,11 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
 
           if (elapsed - lastNearbyCheck > 0.1) {
             lastNearbyCheck = elapsed;
+            const kbPrompt = settingsRef.current.keybinds || DEFAULT_KEYBINDS;
+            const kUse = formatKeyCode(kbPrompt.interact);
+            const kRep = formatKeyCode(kbPrompt.report);
+            const kKill = formatKeyCode(kbPrompt.strike);
+            const kVent = formatKeyCode(kbPrompt.vent);
             const room = getRoomAt(local.x, local.z, currentMapId);
             let prompt: NearbyPrompt | null = null;
 
@@ -1488,8 +1587,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             if (nearBody && local.alive) {
               prompt = {
                 kind: 'body',
-                labelEn: `[R] Report ${nearBody.playerName}'s Body`,
-                labelUr: `[R] ${nearBody.playerName} ki Laash Report Karein`,
+                labelEn: `[${kRep}] Report ${nearBody.playerName}'s Body`,
+                labelUr: `[${kRep}] ${nearBody.playerName} ki Laash Report Karein`,
                 targetId: nearBody.id,
               };
             }
@@ -1505,8 +1604,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               if (target) {
                 prompt = {
                   kind: 'kill',
-                  labelEn: `[F] Eliminate ${target.name}`,
-                  labelUr: `[F] ${target.name} ko Khatam Karein`,
+                  labelEn: `[${kKill}] Eliminate ${target.name}`,
+                  labelUr: `[${kKill}] ${target.name} ko Khatam Karein`,
                   targetId: target.id,
                 };
               }
@@ -1520,8 +1619,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               if (fix) {
                 prompt = {
                   kind: 'fix',
-                  labelEn: `[E] Repair Ship Sabotage`,
-                  labelUr: `[E] Jahaz ki Kharabi Theek Karein`,
+                  labelEn: `[${kUse}] Repair Ship Sabotage`,
+                  labelUr: `[${kUse}] Jahaz ki Kharabi Theek Karein`,
                   targetId: fix.id,
                 };
               }
@@ -1537,8 +1636,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
             ) {
               prompt = {
                 kind: 'bell',
-                labelEn: '[E] Ring Emergency Ship Bell',
-                labelUr: '[E] Emergency Ghanti Bajayein',
+                labelEn: `[${kUse}] Ring Emergency Ship Bell`,
+                labelUr: `[${kUse}] Emergency Ghanti Bajayein`,
                 targetId: 'bell',
               };
             }
@@ -1557,8 +1656,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               if (task) {
                 prompt = {
                   kind: 'task',
-                  labelEn: `[E] ${task.labelEn}`,
-                  labelUr: `[E] ${task.labelUr}`,
+                  labelEn: `[${kUse}] ${task.labelEn}`,
+                  labelUr: `[${kUse}] ${task.labelUr}`,
                   targetId: task.id,
                 };
               }
@@ -1571,8 +1670,8 @@ export const ShipViewport: React.FC<ShipViewportProps> = ({
               if (vent) {
                 prompt = {
                   kind: 'vent',
-                  labelEn: '[V] Hop Through Ship Vent',
-                  labelUr: '[V] Khufiya Vent Istemal Karein',
+                  labelEn: `[${kVent}] Hop Through Ship Vent`,
+                  labelUr: `[${kVent}] Khufiya Vent Istemal Karein`,
                   targetId: vent.id,
                 };
               }

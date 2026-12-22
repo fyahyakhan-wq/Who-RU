@@ -1,8 +1,8 @@
 {
-  "version": "5.2.3",
-  "build": 523,
-  "releasedAt": "2026-12-20",
-  "notesEn": "v5.2.3 Gameplay & Global Languages Update: Added in-game Bug Report sent directly to developer Gmail, slowed down Singleplayer AI bot task pacing for fairer Imposter hunts, added 16 world languages, and set clean English defaults everywhere.",
-  "notesUr": "v5.2.3 Nayi Update: Game mein sidha developer ke Gmail par Bug Report bhejne ka option, Singleplayer bots ki task speed slow (taake Imposter asani se khel sake), 16 global languages, aur har jagah English default shamil ki gayi hai.",
+  "version": "5.2.4",
+  "build": 524,
+  "releasedAt": "2026-12-21",
+  "notesEn": "v5.2.4 Mega Ships, Anonymous Boarding & Roles Update: Replaced intro with an anonymous ship-boarding & hidden-knife silhouette scene, redesigned and hugely enlarged all 4 distinct maps, set 10 tasks per player by default, added customizable Controls in Options, and expanded the roster to 18 unique playable roles.",
+  "notesUr": "v5.2.4 Mega Update: Naya khufiya ship-boarding aur chhupe hue chaku wala intro, charon maps ko alag aur bohot bada kar diya gaya, har player ke liye 10 tasks, Options mein Controls change karne ki sahulat, aur 18 naye roles shamil kar diye gaye hain.",
   "downloadUrl": "https://github.com/fyahyakhan-wq/Who-RU/releases/latest"
 }

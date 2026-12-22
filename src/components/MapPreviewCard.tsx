@@ -17,7 +17,7 @@ export const MapPreviewMiniSvg: React.FC<MapPreviewMiniProps> = ({ map }) => {
       }}
     >
       <svg
-        viewBox="-30 -46 60 84"
+        viewBox={map.minimapViewBox}
         className="w-full h-full max-h-22"
         preserveAspectRatio="xMidYMid meet"
       >
@@ -25,7 +25,7 @@ export const MapPreviewMiniSvg: React.FC<MapPreviewMiniProps> = ({ map }) => {
           d={map.minimapOutlinePath}
           fill="#0f172a"
           stroke={map.badgeColor}
-          strokeWidth="1.4"
+          strokeWidth="2.1"
         />
         {map.minimapRooms.map((rm, idx) => (
           <rect
@@ -34,17 +34,17 @@ export const MapPreviewMiniSvg: React.FC<MapPreviewMiniProps> = ({ map }) => {
             y={rm.y}
             width={rm.w}
             height={rm.h}
-            rx={1}
+            rx={1.5}
             fill="#1e293b"
             stroke="#64748b"
-            strokeWidth="0.6"
+            strokeWidth="0.9"
           />
         ))}
         {/* Emergency Bell */}
         <circle
           cx={map.emergencyBellPos.x}
           cy={map.emergencyBellPos.z}
-          r="2.4"
+          r="3.2"
           fill={map.badgeColor}
         />
         {/* Tasks */}
@@ -53,8 +53,8 @@ export const MapPreviewMiniSvg: React.FC<MapPreviewMiniProps> = ({ map }) => {
             key={tk.id}
             cx={tk.x}
             cy={tk.z}
-            r="1.4"
-            fill={tk.type === 'fuel' ? '#ef4444' : '#38bdf8'}
+            r="2.0"
+            fill={tk.isCursedArtifact ? '#f59e0b' : tk.type === 'fuel' ? '#ef4444' : '#38bdf8'}
           />
         ))}
       </svg>
@@ -79,15 +79,19 @@ export const MapPreviewShowcase: React.FC<MapPreviewShowcaseProps> = ({
   const highlights =
     map.id === 'sovereign'
       ? isUr
-        ? ['Grand Saloon & Table', 'Khula Samandari Deck', 'Twin Steam Engines']
-        : ['Grand Saloon & Table', 'Open Ocean Promenade', 'Twin Steam Engines']
+        ? ['Ballroom & Observation', 'Khula Promenade Loop', 'Twin Turbine Engine']
+        : ['Ballroom & Veranda', 'Open Promenade Loops', 'Twin Turbine Engines']
       : map.id === 'submersible'
         ? isUr
-          ? ['Nuclear Reactor Core', 'Sonar & Torpedo Bow', 'Deep-Sea Pressurized Hull']
-          : ['Nuclear Reactor Core', 'Sonar & Torpedo Bow', 'Deep-Sea Pressurized Hull']
-        : isUr
-          ? ['Toofani Qazzaq Masts', 'Top Khana (Cannons)', 'Sone ka Khazana Vault']
-          : ['3 Towering Pirate Masts', 'Broadside Cannon Hold', 'Gold Treasure Vault'];
+          ? ['3 Parallel Tunnels', 'Torpedo Bow & Cryo', 'Nuclear Reactor Core']
+          : ['Triple Pressure Spines', 'Torpedo Bow & Cryo', 'Nuclear Reactor Core']
+        : map.id === 'island'
+          ? isUr
+            ? ['Smuggler Cove & Pier', 'Jungle Trail & Cave', 'Cliff Lighthouse']
+            : ['Smuggler Cove & Beach', 'Jungle & Treasure Cave', 'Cliff Lighthouse']
+          : isUr
+            ? ['3 Toofani Masts', 'Broadside Top Deck', 'Brig & Rum Tavern']
+            : ['3 Towering War Masts', 'Broadside Gun Decks', 'Iron Brig & Tavern'];
 
   return (
     <div className="p-3.5 rounded-xl bg-[#070b12] border border-white/12 flex flex-col sm:flex-row gap-4 items-center">
@@ -98,24 +102,23 @@ export const MapPreviewShowcase: React.FC<MapPreviewShowcaseProps> = ({
           background: `radial-gradient(circle at 50% 30%, ${oceanHex}99 0%, #040913 92%)`,
         }}
       >
-        {/* Ocean Grid Lines */}
-        <svg viewBox="-32 -47 64 86" className="w-full h-full">
+        <svg viewBox={map.minimapViewBox} className="w-full h-full">
           <defs>
-            <pattern id={`grid_${map.id}`} width="8" height="8" patternUnits="userSpaceOnUse">
+            <pattern id={`grid_${map.id}`} width="12" height="12" patternUnits="userSpaceOnUse">
               <path
-                d="M 8 0 L 0 0 0 8"
+                d="M 12 0 L 0 0 0 12"
                 fill="none"
                 stroke="rgba(148,163,184,0.12)"
-                strokeWidth="0.4"
+                strokeWidth="0.6"
               />
             </pattern>
           </defs>
-          <rect x="-32" y="-47" width="64" height="86" fill={`url(#grid_${map.id})`} />
+          <rect x="-80" y="-100" width="160" height="200" fill={`url(#grid_${map.id})`} />
           <path
             d={map.minimapOutlinePath}
             fill="#0d1729"
             stroke={map.badgeColor}
-            strokeWidth="1.5"
+            strokeWidth="2.2"
           />
           {map.minimapRooms.map((rm, idx) => (
             <rect
@@ -124,22 +127,22 @@ export const MapPreviewShowcase: React.FC<MapPreviewShowcaseProps> = ({
               y={rm.y}
               width={rm.w}
               height={rm.h}
-              rx={1.2}
+              rx={1.5}
               fill="#19253b"
               stroke="#475569"
-              strokeWidth="0.65"
+              strokeWidth="0.9"
             />
           ))}
           {/* Vents */}
           {map.vents.map((v) => (
             <rect
               key={v.id}
-              x={v.x - 1.2}
-              y={v.z - 1.2}
-              width="2.4"
-              height="2.4"
+              x={v.x - 1.8}
+              y={v.z - 1.8}
+              width="3.6"
+              height="3.6"
               fill="#f59e0b"
-              opacity="0.8"
+              opacity="0.85"
             />
           ))}
           {/* Tasks */}
@@ -148,20 +151,20 @@ export const MapPreviewShowcase: React.FC<MapPreviewShowcaseProps> = ({
               key={tk.id}
               cx={tk.x}
               cy={tk.z}
-              r="1.6"
-              fill={tk.type === 'fuel' ? '#ef4444' : '#38bdf8'}
+              r="2.2"
+              fill={tk.isCursedArtifact ? '#f59e0b' : tk.type === 'fuel' ? '#ef4444' : '#38bdf8'}
               stroke="#070b12"
-              strokeWidth="0.5"
+              strokeWidth="0.6"
             />
           ))}
           {/* Bell */}
           <circle
             cx={map.emergencyBellPos.x}
             cy={map.emergencyBellPos.z}
-            r="2.6"
+            r="3.5"
             fill={map.badgeColor}
             stroke="#ffffff"
-            strokeWidth="0.6"
+            strokeWidth="0.8"
           />
         </svg>
       </div>
@@ -202,11 +205,11 @@ export const MapPreviewShowcase: React.FC<MapPreviewShowcaseProps> = ({
         <div className="flex items-center gap-3 pt-1 text-[10px] text-slate-400">
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
-            {map.tasks.length} Tasks
+            {map.tasks.length} Stations
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
-            Fuel Bay
+            Fuel & Sabotage
           </span>
           <span className="flex items-center gap-1">
             <Radio className="w-3 h-3 text-amber-400" />

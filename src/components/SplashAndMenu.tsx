@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Globe,
+  Keyboard,
   Lock,
   LogIn,
   LogOut,
@@ -23,6 +24,7 @@ import {
   Play,
   Power,
   RefreshCw,
+  RotateCcw,
   Send,
   Settings,
   ShieldAlert,
@@ -39,6 +41,7 @@ import type {
   DiscoveredLanHost,
   GameSettings,
   HatId,
+  KeybindAction,
   LobbyPlayer,
   MapId,
   MatchConfig,
@@ -48,7 +51,7 @@ import type {
   ScreenPhase,
   VisorId,
 } from '../types/game';
-import { ROLES } from '../types/game';
+import { DEFAULT_KEYBINDS, ROLES, formatKeyCode } from '../types/game';
 import { LANGUAGE_OPTIONS, useT } from '../i18n/translations';
 import { soundEngine } from '../engine/audio';
 import { formatBytesToMb, useUpdateChecker } from '../hooks/useUpdateChecker';
@@ -237,7 +240,40 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
   const updater = useUpdateChecker();
   const lvInfo = getLevelInfo(profile.xp);
   const selectedMapDef = getMapDefinition(selectedMapId);
-  const [optTab, setOptTab] = useState<'language' | 'display' | 'sound' | 'updates'>('language');
+  const [optTab, setOptTab] = useState<'language' | 'display' | 'controls' | 'sound' | 'updates'>('language');
+  const [listeningAction, setListeningAction] = useState<KeybindAction | null>(null);
+
+  useEffect(() => {
+    if (phase !== 'options' || optTab !== 'controls') {
+      setListeningAction(null);
+    }
+  }, [phase, optTab]);
+
+  useEffect(() => {
+    if (!listeningAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningAction(null);
+        return;
+      }
+      const cur = { ...DEFAULT_KEYBINDS, ...(settings.keybinds || {}) };
+      const prevCode = cur[listeningAction];
+      const next = { ...cur };
+      (Object.keys(next) as KeybindAction[]).forEach((act) => {
+        if (act !== listeningAction && next[act] === e.code) {
+          next[act] = prevCode;
+        }
+      });
+      next[listeningAction] = e.code;
+      onUpdateSettings({ keybinds: next });
+      soundEngine.playUiClick();
+      setListeningAction(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [listeningAction, onUpdateSettings, settings.keybinds]);
   const [mpTab, setMpTab] = useState<'online' | 'lan'>('online');
   const [spPlayers, setSpPlayers] = useState(10);
   const [spImposters, setSpImposters] = useState(2);
@@ -701,10 +737,10 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             )}
 
-            {/* Crewmate & Imposter Roles Preview */}
-            <div className="pt-2 w-full flex flex-col items-center drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
-              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
-                <span className="text-sky-300 font-semibold">Crew:</span>
+            {/* Crewmate, Neutral & Imposter 18-Role Roster Preview */}
+            <div className="pt-2 w-full flex flex-col items-center drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] max-w-2xl">
+              <div className="flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] text-slate-300">
+                <span className="text-sky-300 font-semibold">Crew (11):</span>
                 <span>{ROLES.captain.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.medic.nameEn}</span>
@@ -712,14 +748,36 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 <span>{ROLES.engineer.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.navigator.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.sheriff.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.detective.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.watchman.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.oracle.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.quartermaster.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.warden.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.alchemist.nameEn}</span>
               </div>
-              <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-xs text-slate-300 mt-1">
-                <span className="text-rose-400 font-semibold">Imposters:</span>
+              <div className="flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] text-slate-300 mt-1">
+                <span className="text-fuchsia-300 font-semibold">Neutral (2):</span>
+                <span>{ROLES.jester.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.survivor.nameEn}</span>
+                <span className="text-rose-400 font-semibold ml-2">Imposters (5):</span>
                 <span>{ROLES.assassin.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.saboteur.nameEn}</span>
                 <span>·</span>
                 <span>{ROLES.deceiver.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.phantom.nameEn}</span>
+                <span>·</span>
+                <span>{ROLES.silencer.nameEn}</span>
               </div>
             </div>
           </div>
@@ -1456,8 +1514,22 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                         {spRolePref === 'crewmate' ? t.anyCrewRole : t.anyImpRole}
                       </button>
                       {(spRolePref === 'crewmate'
-                        ? (['captain', 'medic', 'engineer', 'navigator'] as const)
-                        : (['assassin', 'saboteur', 'deceiver'] as const)
+                        ? ([
+                            'captain',
+                            'medic',
+                            'engineer',
+                            'navigator',
+                            'sheriff',
+                            'detective',
+                            'watchman',
+                            'oracle',
+                            'quartermaster',
+                            'warden',
+                            'alchemist',
+                            'jester',
+                            'survivor',
+                          ] as const)
+                        : (['assassin', 'saboteur', 'deceiver', 'phantom', 'silencer'] as const)
                       ).map((rId) => {
                         const rDef = ROLES[rId];
                         const active = spSpecificRole === rId;
@@ -2506,8 +2578,8 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               </div>
             </div>
 
-            {/* Segmented Option Tabs: Language | Display | Sound | Updates */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
+            {/* Segmented Option Tabs: Language | Display | Controls | Sound | Updates */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 bg-[#070b12] rounded-lg border border-white/10">
               <button
                 onClick={() => {
                   clickSfx();
@@ -2539,6 +2611,20 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
               <button
                 onClick={() => {
                   clickSfx();
+                  setOptTab('controls');
+                }}
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  optTab === 'controls'
+                    ? 'bg-[#d4a353] text-[#070b12]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+                {t.tabControls}
+              </button>
+              <button
+                onClick={() => {
+                  clickSfx();
                   setOptTab('sound');
                 }}
                 className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -2565,6 +2651,72 @@ export const SplashAndMenu: React.FC<SplashAndMenuProps> = ({
                 {t.tabUpdates}
               </button>
             </div>
+
+            {optTab === 'controls' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#f4efe6]">{t.controlsTitle}</h3>
+                    <p className="text-[11px] text-slate-400">{t.controlsHint}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clickSfx();
+                      onUpdateSettings({ keybinds: { ...DEFAULT_KEYBINDS } });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#070b12] border border-white/15 hover:border-[#d4a353] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#d4a353]" />
+                    {t.resetControls}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[340px] overflow-y-auto pr-1">
+                  {([
+                    { act: 'moveForward', en: 'Move Forward', ur: 'Aagay Chalein' },
+                    { act: 'moveBackward', en: 'Move Backward', ur: 'Peechay Hatein' },
+                    { act: 'moveLeft', en: 'Strafe Left', ur: 'Bayen Chalein' },
+                    { act: 'moveRight', en: 'Strafe Right', ur: 'Dayen Chalein' },
+                    { act: 'sprint', en: 'Sprint / Dash', ur: 'Tez Daud (Sprint)' },
+                    { act: 'interact', en: 'Use / Task / Bell', ur: 'Task / Bell Istemal' },
+                    { act: 'ability', en: 'Role Ability', ur: 'Role Taaqat (Ability)' },
+                    { act: 'report', en: 'Report Body', ur: 'Laash Report Karein' },
+                    { act: 'strike', en: 'Strike (Imposter)', ur: 'Hamla (Imposter)' },
+                    { act: 'vent', en: 'Enter Vent (Imposter)', ur: 'Vent Istemal' },
+                    { act: 'sabotage', en: 'Sabotage Menu', ur: 'Sabotage Menu' },
+                    { act: 'flashlight', en: 'Deck Flashlight', ur: 'Torch On/Off' },
+                  ] as Array<{ act: KeybindAction; en: string; ur: string }>).map((row) => {
+                    const kb = { ...DEFAULT_KEYBINDS, ...(settings.keybinds || {}) };
+                    const isListening = listeningAction === row.act;
+                    return (
+                      <div
+                        key={row.act}
+                        className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-[#070b12] border border-white/10"
+                      >
+                        <span className="text-xs font-medium text-slate-200">
+                          {settings.language === 'ur' ? row.ur : row.en}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clickSfx();
+                            setListeningAction(isListening ? null : row.act);
+                          }}
+                          className={`min-w-[88px] px-2.5 py-1 rounded-md border text-[11px] font-bold transition-colors ${
+                            isListening
+                              ? 'bg-[#d4a353] border-white text-[#070b12] animate-pulse'
+                              : 'bg-[#141e30] border-[#d4a353]/40 text-[#d4a353] hover:border-[#d4a353]'
+                          }`}
+                        >
+                          {isListening ? t.pressAnyKey : formatKeyCode(kb[row.act])}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {optTab === 'language' && (
               <div className="space-y-3">

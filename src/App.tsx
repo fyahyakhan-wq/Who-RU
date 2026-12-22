@@ -31,7 +31,7 @@ import type {
   WeaponSkinId,
   WeatherMode,
 } from './types/game';
-import { PLAYER_PALETTE, ROLES } from './types/game';
+import { DEFAULT_KEYBINDS, PLAYER_PALETTE, ROLES } from './types/game';
 import { getMapDefinition, getRoomAt } from './engine/shipLayout';
 import {
   assignRoles,
@@ -143,6 +143,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   playerName: 'Captain Azaan',
   touchControls: isTouchDevice,
+  keybinds: { ...DEFAULT_KEYBINDS },
 };
 
 const BOT_NAMES = [
@@ -167,6 +168,7 @@ function loadSettings(): GameSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       language: isValidLanguage(parsed.language) ? parsed.language : 'en',
+      keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.keybinds || {}) },
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -1128,7 +1130,7 @@ export default function App() {
         const spawn = mapDef.saloonSpawns[a.seatIndex % mapDef.saloonSpawns.length];
         // Give each player their own distinct randomized subset of tasks
         const allTaskIds = mapDef.tasks.map((tk) => tk.id);
-        const perPlayerCount = Math.min(allTaskIds.length, Math.max(2, customRulesRef.current.taskCount || 4));
+        const perPlayerCount = Math.min(allTaskIds.length, Math.max(2, customRulesRef.current.taskCount || 10));
         const shuffledIds = [...allTaskIds].sort(() => Math.random() - 0.5);
         const assignedTaskIds = shuffledIds.slice(0, perPlayerCount);
         return {
@@ -1593,9 +1595,10 @@ export default function App() {
       matchEndedRef.current = true;
       const local = playersRef.current.find((p) => p.id === localPlayerId);
       const won =
-        summary.winner === 'jester'
+        (summary.winner === 'jester'
           ? Boolean(local && local.role === 'jester')
-          : Boolean(local && local.team === summary.winner);
+          : Boolean(local && local.team === summary.winner)) ||
+        Boolean(local && local.role === 'survivor' && local.alive);
       const { updatedProfile, reward } = awardMatchXp(profileRef.current, {
         won,
         aliveAtEnd: Boolean(local?.alive),
@@ -2066,6 +2069,14 @@ export default function App() {
         const targetId = String(msg.targetId);
         const tp = playersRef.current.find((p) => p.id === targetId);
         if (tp) tp.shielded = true;
+      } else if (type === 'game:cloak') {
+        const targetId = String(msg.targetId);
+        const tp = playersRef.current.find((p) => p.id === targetId);
+        if (tp) tp.cloakedUntil = Date.now() + 9000;
+      } else if (type === 'game:silence') {
+        const targetId = String(msg.targetId);
+        const tp = playersRef.current.find((p) => p.id === targetId);
+        if (tp) tp.silencedForMeeting = true;
       } else if (type === 'game:report' || type === 'game:emergency') {
         const callerId = String(msg.callerId);
         const bodyId = typeof msg.bodyId === 'string' ? msg.bodyId : undefined;
@@ -2098,7 +2109,9 @@ export default function App() {
     if (phase !== 'meeting' || !meeting) return;
 
     const pickNextBotSpeaker = (bots: PlayerState[]) => {
-      const unspoken = bots.filter((b) => !spokenBotsInMeetingRef.current.has(b.id));
+      const unspoken = bots.filter(
+        (b) => !b.silencedForMeeting && !spokenBotsInMeetingRef.current.has(b.id),
+      );
       if (unspoken.length === 0) return undefined;
       return (
         unspoken.find((b) => botBrainsRef.current.get(b.id)?.witnessedKillerId) ||
@@ -2256,6 +2269,9 @@ export default function App() {
           window.setTimeout(() => {
             const jesterWon = prev.ejectedWasJester;
             const jesterWinnerName = prev.ejectedName;
+            playersRef.current.forEach((p) => {
+              p.silencedForMeeting = false;
+            });
             clearStaleBotEvidence(playersRef.current, botBrainsRef.current);
             setMeeting(null);
             if (jesterWon) {
@@ -2561,6 +2577,83 @@ export default function App() {
             setForensicToast('Move closer to a player or body to scan.');
           }
           window.setTimeout(() => setForensicToast(null), 4200);
+        } else if (local.role === 'watchman') {
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setCamerasOpen(true);
+        } else if (local.role === 'oracle') {
+          const nearImps = playersRef.current.filter(
+            (p) => p.alive && p.team === 'imposter' && Math.hypot(p.x - local.x, p.z - local.z) < 22,
+          ).length;
+          setForensicToast(
+            settings.language === 'ur'
+              ? nearImps > 0
+                ? `Oracle Sense: 22m ke andar ${nearImps} Imposter chhupa hai!`
+                : 'Oracle Sense: Qareeb koi Imposter mehsoos nahi ho raha (Safe).'
+              : nearImps > 0
+                ? `Oracle Sense: ${nearImps} Imposter${nearImps > 1 ? 's' : ''} lurking within 22m!`
+                : 'Oracle Sense: Area clear — no Imposters within 22m.',
+          );
+          window.setTimeout(() => setForensicToast(null), 4200);
+        } else if (local.role === 'quartermaster') {
+          local.speedBoostUntil = Date.now() + 6000;
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setVitalsOpen(true);
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Quartermaster Surge: Tez raftaar (6s) + Vitals khul gaya!'
+              : 'Quartermaster Surge: Swift Boost active (6s) & Vitals opened!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3200);
+        } else if (local.role === 'warden') {
+          local.shielded = true;
+          if (isMultiplayerRef.current) {
+            safeSendWs({ type: 'game:shield', targetId: local.id });
+          }
+          window.setTimeout(() => {
+            local.shielded = false;
+            setHudTick((v) => v + 1);
+          }, 14000);
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Iron Shield aktiv (14s) — ab aap par hamla nahi ho sakta!'
+              : 'Iron Armor Shield active for 14s!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3400);
+        } else if (local.role === 'alchemist') {
+          setSonarActiveUntil(performance.now() / 1000 + 6);
+          const near = playersRef.current
+            .filter((p) => p.alive && p.id !== local.id && Math.hypot(p.x - local.x, p.z - local.z) < 24)
+            .sort((a, b) => Math.hypot(a.x - local.x, a.z - local.z) - Math.hypot(b.x - local.x, b.z - local.z))
+            .slice(0, 2)
+            .map((p) => `${p.name} (${getRoomAt(p.x, p.z, activeMapIdRef.current)?.nameEn || 'Deck'})`);
+          setForensicToast(
+            near.length > 0
+              ? `Elixir Trail: ${near.join(' · ')}`
+              : 'Alchemist Elixir: No nearby signatures detected.',
+          );
+          window.setTimeout(() => setForensicToast(null), 4200);
+        } else if (local.role === 'survivor') {
+          local.shielded = true;
+          if (isMultiplayerRef.current) {
+            safeSendWs({ type: 'game:shield', targetId: local.id });
+          }
+          window.setTimeout(() => {
+            local.shielded = false;
+            setHudTick((v) => v + 1);
+          }, 12000);
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Defensive Flare: 12s ke liye hifazati shield aktiv!'
+              : 'Defensive Flare: Smoke shield active for 12s!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3200);
+        } else if (local.role === 'jester') {
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Jester Taunt: Crew ko shaq dilayein aur vote out hon!'
+              : 'Jester Taunt: Act suspicious so the crew votes YOU out!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3000);
         } else if (local.role === 'assassin') {
           local.killCooldown = Math.max(0, local.killCooldown - 6);
         } else if (local.role === 'saboteur') {
@@ -2569,10 +2662,47 @@ export default function App() {
         } else if (local.role === 'deceiver') {
           if (document.pointerLockElement) document.exitPointerLock?.();
           setDisguiseMenuOpen(true);
+        } else if (local.role === 'phantom') {
+          local.cloakedUntil = Date.now() + 9000;
+          if (isMultiplayerRef.current) {
+            safeSendWs({ type: 'game:cloak', targetId: local.id });
+          }
+          window.setTimeout(() => setHudTick((v) => v + 1), 9100);
+          setForensicToast(
+            settings.language === 'ur'
+              ? 'Shadow Cloak ON: Aap 9s ke liye ghaib ho gaye!'
+              : 'Shadow Cloak ON: Invisible to Crewmates for 9s!',
+          );
+          window.setTimeout(() => setForensicToast(null), 3200);
+        } else if (local.role === 'silencer') {
+          const target = playersRef.current.find(
+            (p) => p.alive && p.id !== local.id && p.team !== 'imposter' && Math.hypot(p.x - local.x, p.z - local.z) < 6.0,
+          );
+          if (target) {
+            target.silencedForMeeting = true;
+            if (isMultiplayerRef.current) {
+              safeSendWs({ type: 'game:silence', targetId: target.id });
+            }
+            setForensicToast(
+              settings.language === 'ur'
+                ? `${target.name} ko agli meeting ke liye KHAMOSH kar diya!`
+                : `Silenced ${target.name} for the entire next meeting!`,
+            );
+            window.setTimeout(() => setForensicToast(null), 3600);
+          } else {
+            local.abilityCooldown = 2;
+            setForensicToast(
+              settings.language === 'ur'
+                ? 'Kisi crewmate ke 6m qareeb ja kar khamosh karein.'
+                : 'Move within 6m of a crewmate to silence them.',
+            );
+            window.setTimeout(() => setForensicToast(null), 2200);
+          }
         }
+        setHudTick((v) => v + 1);
       }
     },
-    [localPlayerId, nearPrompt, settings.language, startMeeting, applyFixSabotage, applyKill, checkVictory],
+    [localPlayerId, nearPrompt, settings.language, startMeeting, applyFixSabotage, applyKill, checkVictory, safeSendWs],
   );
 
   // Determine 3D Viewport Mode
@@ -2648,7 +2778,10 @@ export default function App() {
           setStaminaPct(nextStamina);
           setFlashlightOn(nextFlashlight);
         }}
-        moveSpeedMult={customRules.moveSpeed}
+        moveSpeedMult={
+          (customRules.moveSpeed || 1) *
+          (localPlayer?.speedBoostUntil && Date.now() < localPlayer.speedBoostUntil ? 1.35 : 1)
+        }
       />
 
       {/* Splash, Main Menu, Profile, Wardrobe, Options, Singleplayer, Multiplayer & Quit UI */}
@@ -2752,6 +2885,7 @@ export default function App() {
         phase={phase}
         mapId={selectedMapId}
         language={settings.language}
+        keybinds={settings.keybinds || DEFAULT_KEYBINDS}
         players={playersRef.current}
         localPlayer={localPlayer}
         tasks={tasksRef.current}

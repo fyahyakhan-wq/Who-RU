@@ -59,8 +59,22 @@ export interface ActiveSabotageHint {
   fixPoints: Array<{ id: string; x: number; z: number; fixed: boolean }>;
 }
 
-const CREW_ROLES: RoleId[] = ['captain', 'medic', 'engineer', 'navigator', 'sheriff', 'detective', 'jester'];
-const IMPOSTER_ROLES: RoleId[] = ['assassin', 'saboteur', 'deceiver'];
+const CREW_ROLES: RoleId[] = [
+  'captain',
+  'medic',
+  'engineer',
+  'navigator',
+  'sheriff',
+  'detective',
+  'watchman',
+  'oracle',
+  'quartermaster',
+  'warden',
+  'alchemist',
+  'survivor',
+  'jester',
+];
+const IMPOSTER_ROLES: RoleId[] = ['assassin', 'saboteur', 'deceiver', 'phantom', 'silencer'];
 
 export function recordKillWitnesses(
   killer: PlayerState,
@@ -126,20 +140,22 @@ export function assignRoles(
   const impCount = Math.min(Math.max(1, imposterCount), Math.max(1, Math.floor(playerIds.length / 3)));
   const result: Record<string, { role: RoleId; team: 'crewmate' | 'imposter' }> = {};
 
+  const shuffledCrewPool = [...CREW_ROLES].sort(() => rand() - 0.5);
+  const shuffledImpPool = [...IMPOSTER_ROLES].sort(() => rand() - 0.5);
+
   if (forcedImposterIds && forcedImposterIds.length > 0) {
     const validForced = Array.from(new Set(forcedImposterIds)).filter((id) => playerIds.includes(id));
     if (validForced.length > 0) {
       const forcedSet = new Set(validForced);
-      const shuffledImpRoles = [...IMPOSTER_ROLES].sort(() => rand() - 0.5);
       validForced.forEach((id, idx) => {
         result[id] = {
-          role: shuffledImpRoles[idx % shuffledImpRoles.length],
+          role: shuffledImpPool[idx % shuffledImpPool.length],
           team: 'imposter',
         };
       });
       const crewIds = playerIds.filter((id) => !forcedSet.has(id)).sort(() => rand() - 0.5);
       crewIds.forEach((id, idx) => {
-        const role = idx < CREW_ROLES.length ? CREW_ROLES[idx] : 'navigator';
+        const role = shuffledCrewPool[idx % shuffledCrewPool.length];
         result[id] = { role, team: 'crewmate' };
       });
       return result;
@@ -156,14 +172,14 @@ export function assignRoles(
       const chosenImpRole =
         specificRolePreference !== 'random' && IMPOSTER_ROLES.includes(specificRolePreference)
           ? specificRolePreference
-          : IMPOSTER_ROLES[Math.floor(rand() * IMPOSTER_ROLES.length)];
+          : shuffledImpPool[0];
+      const remImpPool = shuffledImpPool.filter((r) => r !== chosenImpRole);
       impIds.forEach((id, idx) => {
-        const pickRole = idx === 0 ? chosenImpRole : IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length];
+        const pickRole = idx === 0 ? chosenImpRole : remImpPool[(idx - 1) % Math.max(1, remImpPool.length)];
         result[id] = { role: pickRole, team: 'imposter' };
       });
       crewIds.forEach((id, idx) => {
-        const role = idx < CREW_ROLES.length ? CREW_ROLES[idx] : 'navigator';
-        result[id] = { role, team: 'crewmate' };
+        result[id] = { role: shuffledCrewPool[idx % shuffledCrewPool.length], team: 'crewmate' };
       });
       return result;
     }
@@ -174,31 +190,65 @@ export function assignRoles(
       const chosenCrewRole =
         specificRolePreference !== 'random' && CREW_ROLES.includes(specificRolePreference)
           ? specificRolePreference
-          : CREW_ROLES[Math.floor(rand() * CREW_ROLES.length)];
+          : shuffledCrewPool[0];
+      const remCrewPool = shuffledCrewPool.filter((r) => r !== chosenCrewRole);
       impIds.forEach((id, idx) => {
-        result[id] = { role: IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length], team: 'imposter' };
+        result[id] = { role: shuffledImpPool[idx % shuffledImpPool.length], team: 'imposter' };
       });
       crewIds.forEach((id, idx) => {
         const role =
           idx === 0
             ? chosenCrewRole
-            : idx < CREW_ROLES.length
-              ? CREW_ROLES[idx]
-              : 'navigator';
+            : remCrewPool[(idx - 1) % Math.max(1, remCrewPool.length)];
         result[id] = { role, team: 'crewmate' };
       });
       return result;
     }
   }
 
+  // Random preference: still honor specificRolePreference if user picked one
+  if (specificRolePreference !== 'random' && playerIds.length > 0) {
+    const localId = playerIds[0];
+    const wantImp = IMPOSTER_ROLES.includes(specificRolePreference);
+    const others = [...playerIds.slice(1)].sort(() => rand() - 0.5);
+    if (wantImp) {
+      const impIds = [localId, ...others.slice(0, Math.max(0, impCount - 1))];
+      const crewIds = others.slice(Math.max(0, impCount - 1));
+      const remImpPool = shuffledImpPool.filter((r) => r !== specificRolePreference);
+      impIds.forEach((id, idx) => {
+        result[id] = {
+          role: idx === 0 ? specificRolePreference : remImpPool[(idx - 1) % Math.max(1, remImpPool.length)],
+          team: 'imposter',
+        };
+      });
+      crewIds.forEach((id, idx) => {
+        result[id] = { role: shuffledCrewPool[idx % shuffledCrewPool.length], team: 'crewmate' };
+      });
+      return result;
+    }
+    const impIds = others.slice(0, impCount);
+    const crewIds = [localId, ...others.slice(impCount)];
+    const remCrewPool = shuffledCrewPool.filter((r) => r !== specificRolePreference);
+    impIds.forEach((id, idx) => {
+      result[id] = { role: shuffledImpPool[idx % shuffledImpPool.length], team: 'imposter' };
+    });
+    crewIds.forEach((id, idx) => {
+      result[id] = {
+        role: idx === 0 ? specificRolePreference : remCrewPool[(idx - 1) % Math.max(1, remCrewPool.length)],
+        team: 'crewmate',
+      };
+    });
+    return result;
+  }
+
   const shuffled = [...playerIds].sort(() => rand() - 0.5);
   shuffled.forEach((id, idx) => {
     if (idx < impCount) {
-      const role = IMPOSTER_ROLES[idx % IMPOSTER_ROLES.length];
+      const role = shuffledImpPool[idx % shuffledImpPool.length];
       result[id] = { role, team: 'imposter' };
     } else {
       const crewIdx = idx - impCount;
-      const role = crewIdx < CREW_ROLES.length ? CREW_ROLES[crewIdx] : 'navigator';
+      const role = shuffledCrewPool[crewIdx % shuffledCrewPool.length];
       result[id] = { role, team: 'crewmate' };
     }
   });

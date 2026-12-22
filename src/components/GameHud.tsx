@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type {
   GameOverSummary,
+  KeybindsConfig,
   Language,
   MapId,
   PlayerState,
@@ -36,7 +37,7 @@ import type {
   ScreenPhase,
   ShipTask,
 } from '../types/game';
-import { ROLES } from '../types/game';
+import { DEFAULT_KEYBINDS, ROLES, formatKeyCode } from '../types/game';
 import { useT } from '../i18n/translations';
 import { getLevelInfo } from '../engine/progression';
 import { getMapDefinition } from '../engine/shipLayout';
@@ -98,6 +99,7 @@ interface GameHudProps {
   flashlightOn?: boolean;
   onToggleFlashlight?: () => void;
   onOpenBugReport?: () => void;
+  keybinds?: KeybindsConfig;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -153,7 +155,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   flashlightOn = false,
   onToggleFlashlight,
   onOpenBugReport,
+  keybinds,
 }) => {
+  const kb = keybinds || DEFAULT_KEYBINDS;
   const [emoteOpen, setEmoteOpen] = useState(false);
   const t = useT(language);
   const mapDef = getMapDefinition(mapId);
@@ -494,6 +498,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
                 {!localPlayer.alive && ' · Ghost'}
                 {localPlayer.disguisedAsId && ' · Disguised'}
+                {localPlayer.cloakedUntil && Date.now() < localPlayer.cloakedUntil && ' · Cloaked'}
+                {localPlayer.silencedForMeeting && ' · Silenced'}
               </p>
             </div>
           </div>
@@ -538,7 +544,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="hud-glass px-2.5 py-1 sm:px-3.5 sm:py-1.5 bg-[#070b12]/84 border border-white/10 rounded-lg w-40 sm:w-60 space-y-1">
             <div className="flex justify-between text-[10px] sm:text-[11px]">
               <span className="font-semibold text-slate-300">
-                {language === 'ur' ? 'Stamina (Shift)' : 'Sprint Stamina'}
+                {language === 'ur' ? `Stamina (${formatKeyCode(kb.sprint)})` : `Sprint (${formatKeyCode(kb.sprint)})`}
               </span>
               <span
                 className={`font-mono-tabular font-semibold ${
@@ -562,12 +568,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Top-Right: Compact Vessel Schematic Minimap */}
       <div className="hud-glass absolute top-2 right-2 sm:top-4 sm:right-4 bg-[#070b12]/88 border border-white/12 rounded-lg p-1.5 sm:p-2.5">
-        <svg viewBox="-28 -44 56 82" className="block w-[76px] h-[102px] sm:w-[118px] sm:h-[156px]">
+        <svg viewBox={mapDef.minimapViewBox} className="block w-[84px] h-[108px] sm:w-[132px] sm:h-[168px]">
           <path
             d={mapDef.minimapOutlinePath}
             fill="#0d1626"
             stroke="#334155"
-            strokeWidth="1.2"
+            strokeWidth="2.0"
           />
           {mapDef.minimapRooms.map((mr, i) => (
             <rect
@@ -578,7 +584,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               height={mr.h}
               fill="#1e293b"
               stroke="#475569"
-              strokeWidth="0.6"
+              strokeWidth="0.9"
             />
           ))}
 
@@ -587,7 +593,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             visibleTasks
               .filter((tk) => !tk.completed)
               .map((tk) => (
-                <circle key={tk.id} cx={tk.x} cy={tk.z} r="2.0" fill="#38bdf8" />
+                <circle key={tk.id} cx={tk.x} cy={tk.z} r="2.8" fill={tk.isCursedArtifact ? '#f59e0b' : '#38bdf8'} />
               ))}
 
           {/* Sabotage Fix Pins */}
@@ -595,11 +601,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             sabotage.fixPoints
               .filter((fp) => !fp.fixed)
               .map((fp) => (
-                <circle key={fp.id} cx={fp.x} cy={fp.z} r="2.6" fill="#ef4444" />
+                <circle key={fp.id} cx={fp.x} cy={fp.z} r="3.6" fill="#ef4444" />
               ))}
 
           {/* Local Player Marker */}
-          <circle cx={localPlayer.x} cy={localPlayer.z} r="2.6" fill="#d4a353" stroke="#ffffff" strokeWidth="0.8" />
+          <circle cx={localPlayer.x} cy={localPlayer.z} r="3.8" fill="#d4a353" stroke="#ffffff" strokeWidth="1.2" />
         </svg>
       </div>
 
@@ -718,7 +724,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#141e30] border border-white/15 text-[11px] sm:text-xs font-semibold text-white hover:border-[#d4a353] disabled:opacity-35 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
         >
           <Wrench className="w-3.5 h-3.5 text-sky-400" />
-          Use [E]
+          Use [{formatKeyCode(kb.interact)}]
         </button>
 
         <button
@@ -727,7 +733,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#141e30] border border-white/15 text-[11px] sm:text-xs font-semibold text-white hover:border-rose-400 disabled:opacity-35 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
         >
           <Bell className="w-3.5 h-3.5 text-rose-400" />
-          Report [R]
+          Report [{formatKeyCode(kb.report)}]
         </button>
 
         <button
@@ -735,12 +741,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           disabled={!localPlayer.alive || localPlayer.abilityCooldown > 0}
           className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#141e30] border border-[#d4a353]/40 text-[11px] sm:text-xs font-semibold text-[#f4efe6] hover:bg-[#d4a353]/20 disabled:opacity-40 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
         >
-          {localPlayer.role === 'medic' ? (
+          {localPlayer.role === 'medic' || localPlayer.role === 'warden' ? (
             <Shield className="w-3.5 h-3.5 text-emerald-400" />
           ) : (
             <Sparkles className="w-3.5 h-3.5 text-[#d4a353]" />
           )}
-          {language === 'ur' ? roleDef.abilityNameUr : roleDef.abilityNameEn}
+          {language === 'ur' ? roleDef.abilityNameUr : roleDef.abilityNameEn} [{formatKeyCode(kb.ability)}]
           {localPlayer.abilityCooldown > 0 && ` (${Math.max(0, Math.ceil(localPlayer.abilityCooldown))}s)`}
         </button>
 
@@ -752,7 +758,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-rose-950/80 border border-rose-500/50 text-[11px] sm:text-xs font-bold text-rose-100 hover:bg-rose-900 disabled:opacity-40 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
             >
               <Skull className="w-3.5 h-3.5 text-rose-400" />
-              Strike [F]
+              Strike [{formatKeyCode(kb.strike)}]
               {localPlayer.killCooldown > 0 && ` (${Math.max(0, Math.ceil(localPlayer.killCooldown))}s)`}
             </button>
 
@@ -761,7 +767,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#141e30] border border-white/15 text-[11px] sm:text-xs font-semibold text-slate-200 hover:border-amber-400 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
             >
               <Zap className="w-3.5 h-3.5 text-amber-400" />
-              Vent [V]
+              Vent [{formatKeyCode(kb.vent)}]
             </button>
 
             <button
@@ -770,7 +776,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#141e30] border border-orange-500/40 text-[11px] sm:text-xs font-semibold text-orange-200 hover:bg-orange-950/60 disabled:opacity-40 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
             >
               <Flame className="w-3.5 h-3.5 text-orange-400" />
-              {t.sabotageBtn}
+              {t.sabotageBtn.replace(/\[[^\]]+\]/, `[${formatKeyCode(kb.sabotage)}]`)}
               {sabotage.cooldown > 0 && ` (${Math.max(0, Math.ceil(sabotage.cooldown))}s)`}
             </button>
           </>
@@ -787,7 +793,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             }`}
           >
             <Flashlight className={`w-3.5 h-3.5 ${flashlightOn ? 'text-amber-300' : 'text-slate-400'}`} />
-            Torch [L]
+            Torch [{formatKeyCode(kb.flashlight)}]
           </button>
         )}
 

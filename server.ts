@@ -293,7 +293,7 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       res.sendFile(filePath);
     } else {
-      res.json({ version: '5.2.3', build: 523 });
+      res.json({ version: '5.2.4', build: 524 });
     }
   });
 
@@ -418,7 +418,7 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 523 });
+    res.json({ ok: true, rooms: rooms.size, authBridge: true, serverBuild: 524 });
   });
 
   const BUG_REPORT_TARGET_EMAIL = 'fyahyakhan@gmail.com';
@@ -439,7 +439,7 @@ async function startServer() {
     const reporterEmail = String(body.reporterEmail || '').trim().slice(0, 120);
     const playerName = String(body.playerName || 'Captain').trim().slice(0, 32);
     const platform = String(body.platform || 'Unknown').trim().slice(0, 64);
-    const version = String(body.version || 'v5.2.3').trim().slice(0, 32);
+    const version = String(body.version || 'v5.2.4').trim().slice(0, 32);
     const language = String(body.language || 'en').trim().slice(0, 16);
     const phase = String(body.phase || 'menu').trim().slice(0, 32);
     const diagnostics = String(body.diagnostics || `${version} | ${platform} | ${phase}`).trim().slice(0, 300);
@@ -491,7 +491,7 @@ async function startServer() {
           Accept: 'application/json',
           Origin: 'https://who-ru.ai.studio',
           Referer: 'https://who-ru.ai.studio/',
-          'User-Agent': 'WhoRU-BugReporter/5.2.3',
+          'User-Agent': 'WhoRU-BugReporter/5.2.4',
         },
         body: JSON.stringify({
           _subject: subject,
@@ -871,6 +871,8 @@ async function startServer() {
         type === 'game:task' ||
         type === 'game:sabotage' ||
         type === 'game:shield' ||
+        type === 'game:cloak' ||
+        type === 'game:silence' ||
         type === 'game:meeting_end'
       ) {
         broadcastRoom(room, { ...msg, senderId: clientId });
